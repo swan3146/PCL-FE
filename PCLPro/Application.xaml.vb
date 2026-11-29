@@ -141,6 +141,19 @@ RetryCacheCheck:
                 If Directory.Exists(UpdateDir) Then Directory.Delete(UpdateDir, True)
             Catch
             End Try
+            Try
+                Dim ExeDir As String = IO.Path.GetDirectoryName(PathExe)
+                Dim ExeName As String = IO.Path.GetFileNameWithoutExtension(PathExe)
+                If Not String.IsNullOrEmpty(ExeDir) AndAlso IO.Directory.Exists(ExeDir) Then
+                    For Each OldFile As String In IO.Directory.GetFiles(ExeDir, ExeName & ".exe.old-*")
+                        Try
+                            IO.File.Delete(OldFile)
+                        Catch
+                        End Try
+                    Next
+                End If
+            Catch
+            End Try
             DirectoryUtils.Create(Paths.AppDataThenName)
 
             ToolTipService.InitialShowDelayProperty.OverrideMetadata(GetType(DependencyObject), New FrameworkPropertyMetadata(100))
@@ -149,7 +162,20 @@ RetryCacheCheck:
             ServicePointManager.DefaultConnectionLimit = 10000
             ServicePointManager.UseNagleAlgorithm = False
             ServicePointManager.EnableDnsRoundRobin = True
-            ServicePointManager.ReusePort = True
+            
+            If Environment.OSVersion.Version >= New Version(6, 2) Then
+                Try
+                    ServicePointManager.ReusePort = True
+                Catch ex As Exception
+                    Logger.Warn(ex, "启用 ReusePort 失败")
+                End Try
+            Else
+                Try
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 Or SecurityProtocolType.Tls11 Or SecurityProtocolType.Tls
+                Catch ex As Exception
+                    Logger.Warn(ex, "设置 TLS 协议失败")
+                End Try
+            End If
 
             Logger.Info($"程序版本：{VersionDisplay} ({VersionCode}{If(CommitHash = "", "", $"，#{CommitHash}")})")
             If BuildType = BuildTypes.Snapshot Then
@@ -169,10 +195,11 @@ RetryCacheCheck:
                 MyMsgBox("PCL 和新版 Minecraft 均不再支持 32 位系统，请重装为 64 位系统后再进行游戏！", "环境警告", "我知道了", IsWarn:=True, ForceWait:=True)
                 FormMain.EndProgramForce(ProcessReturnValues.Cancel)
             End If
-            If Environment.OSVersion.Version.Major < 10 Then
-                MyMsgBox("PCL FE 不再支持 Windows 7 / 8.1，请升级到 Windows 10 或更高版本后再使用。" & vbCrLf &
-                         "（内置 3D 地图等功能依赖新版 WebView2 运行时）", "系统版本过低", "我知道了", IsWarn:=True, ForceWait:=True)
+            If Environment.OSVersion.Version < New Version(6, 1) Then
+                MyMsgBox("PCL FE 需要 Windows 7 SP1 或更高版本，请升级系统后再使用。", "系统版本过低", "我知道了", IsWarn:=True, ForceWait:=True)
                 FormMain.EndProgramForce(ProcessReturnValues.Cancel)
+            ElseIf Environment.OSVersion.Version.Major < 10 Then
+                Logger.Warn($"检测到 {Environment.OSVersion.VersionString}，已启用 Windows 7/8.1 兼容模式：3D 地图将改用系统默认浏览器打开")
             End If
 
             Logger.Info($"第一阶段加载用时：{GetTimeMs() - ApplicationStartTick} ms")

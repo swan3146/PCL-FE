@@ -4,12 +4,15 @@ Imports Microsoft.Web.WebView2.Wpf
 Public Class SaveMapBrowserWindow
     Inherits Window
 
-    Private ReadOnly View As New WebView2()
+    Private ReadOnly View As WebView2
     Private ReadOnly LabStatus As New TextBlock With {
         .Foreground = Brushes.White,
         .FontSize = 15,
         .HorizontalAlignment = HorizontalAlignment.Center,
         .VerticalAlignment = VerticalAlignment.Center,
+        .TextWrapping = TextWrapping.Wrap,
+        .TextAlignment = TextAlignment.Center,
+        .Margin = New Thickness(40, 0, 40, 0),
         .Text = "正在启动地图…"
     }
 
@@ -22,19 +25,40 @@ Public Class SaveMapBrowserWindow
         WindowStartupLocation = WindowStartupLocation.CenterOwner
         Background = New SolidColorBrush(Color.FromRgb(&H20, &H20, &H20))
 
-        ModSaveBlueMap.EnsureWebViewLoader()
-        View.CreationProperties = New CoreWebView2CreationProperties With {
-            .UserDataFolder = Paths.Base & "PCL\Cache\BlueMap\WebView2"
-        }
         Dim Root As New Grid()
-        Root.Children.Add(View)
+        If Not ModWebView2.IsLegacyOs Then
+            View = New WebView2()
+            ModSaveBlueMap.EnsureWebViewLoader()
+            View.CreationProperties = New CoreWebView2CreationProperties With {
+                .UserDataFolder = Paths.Base & "PCL\Cache\BlueMap\WebView2"
+            }
+            Root.Children.Add(View)
+        End If
         Root.Children.Add(LabStatus)
         Content = Root
 
-        AddHandler Loaded, Async Sub() Await LoadPageAsync(Url)
-        AddHandler View.NavigationCompleted, Sub() LabStatus.Visibility = Visibility.Collapsed
+        AddHandler Loaded,
+            Async Sub()
+                If ModWebView2.IsLegacyOs Then
+                    
+                    LabStatus.Text = "正在用系统默认浏览器打开地图…"
+                    Try
+                        OpenWebsite(Url)
+                        LabStatus.Text = "已用系统默认浏览器打开地图。" & vbCrLf & "关闭本窗口会停止地图服务，请先关闭浏览器中的地图页面。"
+                    Catch ex As Exception
+                        Logger.Warn(ex, "调用系统浏览器打开地图失败")
+                        LabStatus.Text = "打开系统浏览器失败，请手动访问：" & vbCrLf & Url & vbCrLf & "关闭本窗口会停止地图服务。"
+                    End Try
+                    Return
+                End If
+                Await LoadPageAsync(Url)
+            End Sub
+        If View IsNot Nothing Then
+            AddHandler View.NavigationCompleted, Sub() LabStatus.Visibility = Visibility.Collapsed
+        End If
         AddHandler Closed,
         Sub()
+            If View Is Nothing Then Return
             Try
                 View.Dispose()
             Catch ex As Exception

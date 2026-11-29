@@ -112,7 +112,7 @@
         PanMain.RowDefinitions.Add(New RowDefinition With {.Height = GridLength.Auto})
         PanMain.RowDefinitions.Add(New RowDefinition With {.Height = New GridLength(2)})
         PanMain.RowDefinitions.Add(New RowDefinition With {.Height = New GridLength(13)})
-        PanMain.RowDefinitions.Add(New RowDefinition With {.Height = GridLength.Auto})
+        PanMain.RowDefinitions.Add(New RowDefinition With {.Height = New GridLength(1, GridUnitType.Star)})
         PanMain.RowDefinitions.Add(New RowDefinition With {.Height = GridLength.Auto})
 
         Dim LabTitle As New TextBlock With {
@@ -225,13 +225,18 @@
         PanLive.Children.Add(LabLiveMods)
         Body.Children.Add(PanLive)
         PanLiveStatus = PanLive
-        Grid.SetRow(Body, 3)
-        PanMain.Children.Add(Body)
+        Dim BodyScroll As New MyScrollViewer With {
+            .VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            .HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            .Content = Body
+        }
+        Grid.SetRow(BodyScroll, 3)
+        PanMain.Children.Add(BodyScroll)
 
-        Dim PanBtn As New StackPanel With {
+        Dim PanBtn As New WrapPanel With {
             .Orientation = Orientation.Horizontal,
             .HorizontalAlignment = HorizontalAlignment.Right,
-            .Margin = New Thickness(0, 20, 0, 0)
+            .Margin = New Thickness(0, 14, 0, 0)
         }
         Dim BtnList As New MyButton With {
             .Text = $"查看模组清单（{Info.Mods.Count}）",
@@ -324,7 +329,8 @@
         AddHandler Loaded,
             Sub()
                 Dim FinalWidth As Double = ActualWidth
-                Dim FinalHeight As Double = ActualHeight
+                Dim MaxHeight As Double = GetMaxWindowHeight()
+                Dim FinalHeight As Double = Math.Min(ActualHeight, MaxHeight)
                 SizeToContent = SizeToContent.Manual
                 Width = FinalWidth
                 Height = FinalHeight
@@ -335,9 +341,19 @@
                 MainBorder.VerticalAlignment = VerticalAlignment.Center
                 MainBorder.Width = CardFullWidth
                 MainBorder.Height = CardFullHeight
+                Dim Area = SystemParameters.WorkArea
+                If Double.IsNaN(Left) OrElse Left < Area.Left Then Left = Area.Left + 12
+                If Double.IsNaN(Top) OrElse Top < Area.Top Then Top = Area.Top + 12
+                If Left + Width > Area.Right Then Left = Math.Max(Area.Left + 12, Area.Right - Width - 12)
+                If Top + Height > Area.Bottom Then Top = Math.Max(Area.Top + 12, Area.Bottom - Height - 12)
                 LoadTargets()
             End Sub
     End Sub
+
+    Private Function GetMaxWindowHeight() As Double
+        Dim Area = SystemParameters.WorkArea
+        Return Math.Max(320, Area.Height - 24)
+    End Function
 
     Private Sub LoadTargets()
         RunInNewThread(
@@ -359,6 +375,7 @@
                     CmbTarget.SelectedIndex = 0
                     CmbTarget.IsEnabled = True
                     LabTargetHint.Text = "读取本机版本列表失败，已改为自动下载安装。"
+                    FitCardHeight(False)
                 End Sub)
             End Try
         End Sub)
@@ -464,6 +481,7 @@
             End If
             CmbTarget.IsEnabled = True
             Logger.Info($"联机邀请：本机版本 {Options.Count} 个，匹配 {Matched.Count} 个")
+            FitCardHeight(False)
         End Sub)
     End Sub
 
@@ -1038,9 +1056,12 @@
     Private Sub FitCardHeight(AllowShrink As Boolean)
         Try
             If ContentPanel Is Nothing OrElse Not IsLoaded OrElse CardFullHeight <= 0 Then Return
-            ContentPanel.Measure(New Size(CardFullWidth, Double.PositiveInfinity))
+            Dim InnerWidth As Double = Math.Max(52, CardFullWidth - 44)
+            ContentPanel.Measure(New Size(InnerWidth, Double.PositiveInfinity))
             Dim Needed As Double = Math.Ceiling(ContentPanel.DesiredSize.Height) + 6
             Needed = Math.Max(52, Needed)
+            Dim MaxCardHeight As Double = Math.Max(52, GetMaxWindowHeight() - 60)
+            Needed = Math.Min(Needed, MaxCardHeight)
             If Needed <= CardFullHeight + 1 Then
                 If Not AllowShrink OrElse Needed >= CardFullHeight - 1 Then Return
             End If
@@ -1048,7 +1069,9 @@
             CardFullHeight = Needed
             MainBorder.Height = Needed
             Height = Needed + 60
-            Top -= Delta / 2
+            Dim Area = SystemParameters.WorkArea
+            Dim NewTop As Double = Top - Delta / 2
+            Top = Math.Max(Area.Top + 12, Math.Min(NewTop, Area.Bottom - Height - 12))
         Catch ex As Exception
             Logger.Warn(ex, "联机邀请：调整窗口高度失败")
         End Try

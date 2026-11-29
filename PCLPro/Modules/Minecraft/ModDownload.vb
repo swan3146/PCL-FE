@@ -1045,30 +1045,59 @@ Public Module ModDownload
     Private DlProbeTime As Long = 0
     Private DlProbeStarted As Boolean = False
 
+    Private ReadOnly DlProbeClient As New HttpClient(New HttpClientHandler With {
+        .AutomaticDecompression = DecompressionMethods.Deflate Or DecompressionMethods.GZip,
+        .UseCookies = False
+    })
+
     Private Sub DlProbeSourceSpeed()
 
         If DlProbeTime > 0 AndAlso GetTimeMs() - DlProbeTime < 600000 Then Return
         DlProbeTime = GetTimeMs()
 
-        Const ProbePath As String = "/com/google/guava/guava/31.1-jre/guava-31.1-jre.pom"
+        Const ProbePath As String = "/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar"
 
-        Dim OfficialMs As Long = Math.Min(DlProbeLatency("https://libraries.minecraft.net" & ProbePath),
-                                          DlProbeLatency("https://libraries.minecraft.net" & ProbePath))
-        Dim MirrorMs As Long = Math.Min(DlProbeLatency("https://bmclapi2.bangbang93.com/libraries" & ProbePath),
-                                        DlProbeLatency("https://bmclapi2.bangbang93.com/libraries" & ProbePath))
+        Dim OfficialSpeed As Double = DlProbeSpeed("https://libraries.minecraft.net" & ProbePath)
+        Dim MirrorSpeed As Double = DlProbeSpeed("https://bmclapi2.bangbang93.com/libraries" & ProbePath)
 
-        DlPreferMojang = OfficialMs > 0 AndAlso OfficialMs < 1200 AndAlso
-                         MirrorMs > 0 AndAlso OfficialMs * 2 < MirrorMs
-        Logger.Info($"下载源测速：官方源 {(If(OfficialMs > 0, OfficialMs & "ms", "不可用"))}，镜像源 {(If(MirrorMs > 0, MirrorMs & "ms", "不可用"))}，" &
+        DlPreferMojang = OfficialSpeed > 0 AndAlso (MirrorSpeed <= 0 OrElse OfficialSpeed > MirrorSpeed * 1.25)
+        Logger.Info($"下载源测速：官方源 {DlFormatProbeSpeed(OfficialSpeed)}，镜像源 {DlFormatProbeSpeed(MirrorSpeed)}，" &
                     If(DlPreferMojang, "优先使用官方源", "优先使用 BMCLAPI 镜像源"))
     End Sub
 
-    Private Function DlProbeLatency(Url As String) As Long
-        Dim Start As Long = GetTimeMs()
+    Private Function DlFormatProbeSpeed(Speed As Double) As String
+        Return If(Speed > 0, $"{Speed:F2} MB/s", "不可用")
+    End Function
+
+    
+    Private Function DlProbeSpeed(Url As String) As Double
         Try
-            NetRequestByClient(Url, Timeout:=6000, MakeLog:=False)
-            Return GetTimeMs() - Start
-        Catch
+            Using Cancel As New CancellationTokenSource(8000)
+                Using Request As New HttpRequestMessage(HttpMethod.Get, Url)
+                    Request.Headers.Range = New Headers.RangeHeaderValue(0, 262143)
+                    Request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                    Using Response = DlProbeClient.SendAsync(Request, HttpCompletionOption.ResponseHeadersRead, Cancel.Token).GetResultWithTimeout(Cancel, 8000)
+                        If Not Response.IsSuccessStatusCode Then Return -1
+                        Using Stream = Response.Content.ReadAsStreamAsync().GetResultWithTimeout(Cancel, 8000)
+                            Dim Buffer(32767) As Byte
+                            Dim Total As Long = 0
+                            Dim Target As Long = 262144
+                            Dim Start As Long = GetTimeMs()
+                            While Total < Target
+                                Dim Count As Integer = Stream.ReadAsync(Buffer, 0, Buffer.Length, Cancel.Token).GetResultWithTimeout(Cancel, 8000)
+                                If Count <= 0 Then Exit While
+                                Total += Count
+                                If GetTimeMs() - Start >= 2000 Then Exit While
+                            End While
+                            Dim Elapsed As Long = Math.Max(GetTimeMs() - Start, 1)
+                            If Total < 65536 Then Return -1
+                            Return Total / 1048576.0 / (Elapsed / 1000.0)
+                        End Using
+                    End Using
+                End Using
+            End Using
+        Catch ex As Exception
+            Logger.Trace($"下载源测速失败（{Url}）：{ex.Message}")
             Return -1
         End Try
     End Function

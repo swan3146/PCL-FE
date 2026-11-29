@@ -260,11 +260,11 @@ Public Class PageInstanceSave
 
     Private Const MapRadiusChunks As Integer = 8
 
-    ''' <summary>
-    ''' 优先使用 BlueMap 官方渲染器在浏览器中查看，失败时退回内置 3D 预览。
-    ''' </summary>
+    
+    
+    
     Private Sub OpenMapPreview(Info As ModSave.SaveInfo, Button As MyButton)
-        ' 已经打开过这个存档的预览：直接激活原窗口，不重新渲染
+        
         Dim Existing As SaveMapBrowserWindow = Nothing
         If OpenMapWindows.TryGetValue(Info.Path, Existing) Then
             If Existing IsNot Nothing AndAlso Existing.IsLoaded Then
@@ -319,7 +319,9 @@ Public Class PageInstanceSave
                 RunInUi(
                 Sub()
                     Button.IsEnabled = True
-                    Hint("BlueMap 渲染失败：" & ex.Message & "，已改用内置 3D 预览。", HintType.Red)
+                    Dim Reason As String = ex.Message
+                    If Reason.Length > 160 Then Reason = Reason.Substring(0, 160) & "…（详情见日志）"
+                    Hint("BlueMap 渲染失败：" & Reason & "，已改用内置 3D 预览。", HintType.Red)
                     OpenMap3DWindow(Info, Button)
                 End Sub)
             End Try

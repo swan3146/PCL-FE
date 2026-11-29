@@ -794,9 +794,9 @@ Public Module ModSave
         Return SaveCacheFolder & HashText((Info.Path & "|" & Info.LastPlayedTicks & "|v4").ToLowerInvariant()) & "_map.png"
     End Function
 
-    ''' <summary>
-    ''' 判断图片是否几乎全是背景色（用来识别早期版本留下的空白地图缓存）。
-    ''' </summary>
+    
+    
+    
     Private Function IsNearlyBlankBitmap(Bmp As BitmapSource) As Boolean
         Try
             If Bmp Is Nothing Then Return True
@@ -874,9 +874,9 @@ Public Module ModSave
         Public Coverage As Integer
     End Class
 
-    ''' <summary>
-    ''' 读取出生点附近区域的地形，输出每个方块列的最高点高度与颜色，用于 3D 预览。
-    ''' </summary>
+    
+    
+    
     Public Function BuildTerrain(Info As SaveInfo, RadiusChunks As Integer, ByRef Coverage As Integer) As TerrainMap
         Coverage = 0
         Dim RegionFolder As String = IO.Path.Combine(Info.Path, "region")
@@ -968,7 +968,7 @@ Public Module ModSave
 
     Private Function GetSectionY(Section As Dictionary(Of String, Object)) As Integer
         Dim SectionY As Integer = CInt(GetNbtLong(Section, "Y", 0))
-        ' NBT 的 Byte 是无符号读取的，负数区段（-4 ~ -1）会变成 252 ~ 255
+        
         If SectionY >= 128 AndAlso SectionY <= 255 Then SectionY -= 256
         Return SectionY
     End Function

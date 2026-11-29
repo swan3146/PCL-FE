@@ -5,10 +5,12 @@ Imports System.Net
 Imports System.Net.Sockets
 Imports System.Security.Cryptography
 Imports System.Text
+Imports System.Text.RegularExpressions
+Imports System.Runtime.InteropServices
 
-''' <summary>
-''' 调用 BlueMap 官方 CLI（MIT 协议）离线渲染存档，并启动它的网页服务器。
-''' </summary>
+
+
+
 Public Module ModSaveBlueMap
 
     Public Const BlueMapVersion As String = "5.29"
@@ -22,9 +24,151 @@ Public Module ModSaveBlueMap
         End Get
     End Property
 
-    ''' <summary>
-    ''' 下载 BlueMap CLI（约 7MB），优先走 GitHub 镜像，失败再回退官方直连。
-    ''' </summary>
+    Private Const BlueMapMinMinorVersion As Integer = 13
+
+    Private ReadOnly JavaPathCache As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+
+    <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
+    Private Function GetShortPathNameW(lpszLongPath As String, lpszShortPath As StringBuilder, cchBuffer As Integer) As Integer
+    End Function
+
+    Private Function ContainsNonAscii(Value As String) As Boolean
+        If String.IsNullOrEmpty(Value) Then Return False
+        For Each C As Char In Value
+            If AscW(C) > 127 Then Return True
+        Next
+        Return False
+    End Function
+
+    
+    Private Function GetAsciiBaseDir() As String
+        Dim Candidates As String() = {
+            IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCL\BlueMapLinks\"),
+            IO.Path.Combine(IO.Path.GetPathRoot(Environment.SystemDirectory), "PCLBlueMapLinks\")
+        }
+        For Each Candidate As String In Candidates
+            Try
+                If ContainsNonAscii(Candidate) Then Continue For
+                IO.Directory.CreateDirectory(Candidate)
+                Return Candidate
+            Catch ex As Exception
+                Logger.Warn(ex, $"无法创建 BlueMap 临时目录：{Candidate}")
+            End Try
+        Next
+        Return Nothing
+    End Function
+
+    Private Function GetPathHash(Value As String) As String
+        Using Md5 As MD5 = MD5.Create()
+            Return BitConverter.ToString(Md5.ComputeHash(Encoding.UTF8.GetBytes(Value.ToLowerInvariant()))).Replace("-", "")
+        End Using
+    End Function
+
+    
+    
+    
+    Public Function ToJavaPath(Value As String) As String
+        If String.IsNullOrEmpty(Value) OrElse Not ContainsNonAscii(Value) Then Return Value
+        SyncLock JavaPathCache
+            Dim Cached As String = Nothing
+            If JavaPathCache.TryGetValue(Value, Cached) AndAlso (IO.File.Exists(Cached) OrElse IO.Directory.Exists(Cached)) Then Return Cached
+        End SyncLock
+
+        Dim Result As String = Value
+        Try
+            Dim Trimmed As String = Value.TrimEnd("\"c)
+            Dim Builder As New StringBuilder(1024)
+            If Trimmed <> "" AndAlso GetShortPathNameW(Trimmed, Builder, Builder.Capacity) > 0 Then
+                Dim ShortPath As String = Builder.ToString()
+                If Not ContainsNonAscii(ShortPath) Then
+                    If Value.EndsWith("\", StringComparison.Ordinal) Then ShortPath &= "\"
+                    Result = ShortPath
+                End If
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "获取 8.3 短路径失败")
+        End Try
+
+        If ContainsNonAscii(Result) AndAlso IO.Directory.Exists(Value) Then
+            Dim Linked As String = TryCreateJunction(Value)
+            If Not String.IsNullOrEmpty(Linked) Then Result = Linked & "\"
+        End If
+
+        If Not ContainsNonAscii(Result) Then
+            SyncLock JavaPathCache
+                JavaPathCache(Value) = Result
+            End SyncLock
+        End If
+        Return Result
+    End Function
+
+    Private Function TryCreateJunction(Target As String) As String
+        Try
+            Dim BaseDir As String = GetAsciiBaseDir()
+            If String.IsNullOrEmpty(BaseDir) Then Return Nothing
+            Dim Link As String = IO.Path.Combine(BaseDir, "d" & GetPathHash(Target).Substring(0, 12))
+            If IO.Directory.Exists(Link) Then Return Link
+            Dim Psi As New ProcessStartInfo("cmd.exe", $"/c mklink /J ""{Link}"" ""{Target.TrimEnd("\"c)}""") With {
+                .UseShellExecute = False,
+                .CreateNoWindow = True,
+                .RedirectStandardOutput = True,
+                .RedirectStandardError = True}
+            Using P As Process = Process.Start(Psi)
+                Dim OutTask = P.StandardOutput.ReadToEndAsync()
+                Dim ErrTask = P.StandardError.ReadToEndAsync()
+                If Not P.WaitForExit(10000) Then
+                    Try
+                        P.Kill()
+                    Catch
+                    End Try
+                    Logger.Warn($"创建目录联接超时：{Target}")
+                    Return Nothing
+                End If
+                If P.ExitCode <> 0 Then
+                    Logger.Warn($"创建目录联接失败（退出码 {P.ExitCode}）：{Target}，{ErrTask.Result.Trim()}")
+                    Return Nothing
+                End If
+            End Using
+            If IO.Directory.Exists(Link) Then
+                Logger.Info($"已为中文路径创建 ASCII 目录联接：{Target} -> {Link}")
+                Return Link
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, $"创建目录联接失败：{Target}")
+        End Try
+        Return Nothing
+    End Function
+
+    Private Function EnsureAsciiJarPath() As String
+        If Not ContainsNonAscii(BlueMapJarPath) Then Return BlueMapJarPath
+        Try
+            Dim BaseDir As String = GetAsciiBaseDir()
+            If String.IsNullOrEmpty(BaseDir) Then Return BlueMapJarPath
+            Dim Target As String = IO.Path.Combine(BaseDir, "bluemap-" & BlueMapVersion & "-cli.jar")
+            Dim SourceInfo As New FileInfo(BlueMapJarPath)
+            If Not IO.File.Exists(Target) OrElse New FileInfo(Target).Length <> SourceInfo.Length Then
+                IO.File.Copy(BlueMapJarPath, Target, True)
+            End If
+            Return Target
+        Catch ex As Exception
+            Logger.Warn(ex, "复制 BlueMap CLI 到 ASCII 路径失败")
+            Return BlueMapJarPath
+        End Try
+    End Function
+
+    Private Function IsVersionTooOld(VersionText As String) As Boolean
+        If String.IsNullOrEmpty(VersionText) Then Return False
+        Dim M As Match = Regex.Match(VersionText, "^(\d+)\.(\d+)")
+        If Not M.Success Then Return False
+        Dim Major As Integer = CInt(M.Groups(1).Value)
+        Dim Minor As Integer = CInt(M.Groups(2).Value)
+        If Major = 1 Then Return Minor < BlueMapMinMinorVersion
+        Return False
+    End Function
+
+    
+    
+    
     Public Function PrepareJar() As Boolean
         If IsValidJar(BlueMapJarPath) Then Return True
         DirectoryUtils.Create(PathUtils.RemoveLastPart(BlueMapJarPath))
@@ -54,16 +198,16 @@ Public Module ModSaveBlueMap
             If Not FileUtils.Exists(FileName) Then Return False
             If New FileInfo(FileName).Length < 4000000 Then Return False
             Using Strm As New FileStream(FileName, FileMode.Open, FileAccess.Read)
-                Return Strm.ReadByte() = &H50 AndAlso Strm.ReadByte() = &H4B ' PK
+                Return Strm.ReadByte() = &H50 AndAlso Strm.ReadByte() = &H4B 
             End Using
         Catch
             Return False
         End Try
     End Function
 
-    ''' <summary>
-    ''' 用 BMCLAPI 镜像预下载 Minecraft 客户端 jar（BlueMap 渲染材质要用），失败则让 BlueMap 自己下载。
-    ''' </summary>
+    
+    
+    
     Public Sub PrepareClientJar(Root As String, VersionText As String)
         Try
             If String.IsNullOrEmpty(VersionText) OrElse VersionText = "Unknown" Then Return
@@ -82,9 +226,9 @@ Public Module ModSaveBlueMap
         End Try
     End Sub
 
-    ''' <summary>
-    ''' 优先使用启动器里检测到的 Java 21+，否则退回 PATH 中的 java。
-    ''' </summary>
+    
+    
+    
     Public Function GetJavaExe() As String
         Dim Best As Java = Nothing
         For Each Candidate In Configs.JavaList.Get()
@@ -96,9 +240,9 @@ Public Module ModSaveBlueMap
         Return "java"
     End Function
 
-    ''' <summary>
-    ''' 提取 WebView2 原生加载器到启动器目录（内嵌发布，不额外附带 DLL）。
-    ''' </summary>
+    
+    
+    
     Public Sub EnsureWebViewLoader()
         Try
             ExtractResources(PathPure.Value & "WebView2Loader.dll", "WebView2Loader")
@@ -114,9 +258,9 @@ Public Module ModSaveBlueMap
         End Using
     End Function
 
-    ''' <summary>
-    ''' 写入 BlueMap 配置（每次覆盖，保证与存档信息一致）。
-    ''' </summary>
+    
+    
+    
     Private Sub WriteConfigs(Info As ModSave.SaveInfo, Root As String, Instance As McInstance)
         DirectoryUtils.Create(Root & "config\maps\")
         DirectoryUtils.Create(Root & "config\storages\")
@@ -137,8 +281,9 @@ Public Module ModSaveBlueMap
             "root: ""web/maps""" & vbCrLf &
             "compression: gzip" & vbCrLf)
         Dim Name As String = Info.Name.Replace("\", "\\").Replace("""", "\""")
+        Dim WorldPath As String = ToJavaPath(Info.Path).Replace("\", "/")
         FileUtils.Write(Root & "config\maps\map.conf",
-            $"world: ""{Info.Path.Replace("\", "/")}""{vbCrLf}" &
+            $"world: ""{WorldPath}""{vbCrLf}" &
             "dimension: ""minecraft:overworld""" & vbCrLf &
             $"name: ""{Name}""{vbCrLf}" &
             "sorting: 0" & vbCrLf &
@@ -167,13 +312,14 @@ Public Module ModSaveBlueMap
         End Try
     End Function
 
-    ''' <summary>
-    ''' 调用 BlueMap 渲染存档，返回 webroot。存档未变化时直接跳过渲染。
-    ''' </summary>
+    
+    
+    
     Public Function RenderSave(Info As ModSave.SaveInfo, JavaExe As String, Instance As McInstance,
                                Optional OnProgress As Action(Of String) = Nothing,
                                Optional CancellationToken As Threading.CancellationToken = Nothing) As String
         Dim Root As String = GetRoot(Info)
+        If Not IO.Directory.Exists(Info.Path) Then Throw New Exception($"存档文件夹不存在或无法访问：{Info.Path}")
         Dim Marker As String = $"{Info.LastPlayedTicks}|{Info.SizeBytes}"
         Dim MarkerFile As String = Root & "render.marker"
         If GetBoolSetting("BlueMapIncremental", True) AndAlso FileUtils.Exists(Root & "web\settings.json") AndAlso
@@ -185,25 +331,54 @@ Public Module ModSaveBlueMap
 
         WriteConfigs(Info, Root, Instance)
         Dim VersionText As String = If(Instance?.Version?.VanillaName, "1.21.11")
-        PrepareClientJar(Root, VersionText)
-        Dim Args As String = $"-jar ""{BlueMapJarPath}"" -c ""{Root}config"" -v {VersionText} -r -g"
-        ' 带模组的版本：让 BlueMap 从 mods 文件夹读取方块模型、材质与语言文件
-        Dim ModsFolder As String = If(Instance Is Nothing OrElse String.IsNullOrEmpty(Instance.PathIndie), "", Instance.PathIndie & "mods")
-        If ModsFolder <> "" AndAlso DirectoryUtils.Exists(ModsFolder) Then
-            Args &= $" -n ""{ModsFolder}"""
+        If IsVersionTooOld(VersionText) Then
+            Throw New Exception($"当前版本 {VersionText} 低于 BlueMap 要求的最低版本 1.{BlueMapMinMinorVersion}，无法使用 3D 地图渲染。")
         End If
-        Logger.Info($"BlueMap 渲染：{Args}")
+        If Not IsJavaAtLeast21(JavaExe) Then
+            Throw New Exception("3D 地图渲染需要 Java 21 或更高版本，请在「设置 → 启动选项」中安装或选择 Java 21 后重试。")
+        End If
+        PrepareClientJar(Root, VersionText)
+        Dim ModsFolder As String = If(Instance Is Nothing OrElse String.IsNullOrEmpty(Instance.PathIndie), "", Instance.PathIndie & "mods")
+        Dim HasMods As Boolean = ModsFolder <> "" AndAlso DirectoryUtils.Exists(ModsFolder)
 
+        Dim WebRoot As String
+        Try
+            RunBlueMap(JavaExe, Root, VersionText, If(HasMods, ToJavaPath(ModsFolder), ""), OnProgress, CancellationToken)
+            WebRoot = Root & "web\"
+        Catch ex As Exception When HasMods AndAlso Not TypeOf ex Is System.OperationCanceledException
+            Logger.Warn(ex, "带模组资源渲染失败，改为仅渲染原版方块后重试")
+            If OnProgress IsNot Nothing Then OnProgress("模组资源加载失败，正在改为仅渲染原版方块…")
+            RunBlueMap(JavaExe, Root, VersionText, "", OnProgress, CancellationToken)
+            WebRoot = Root & "web\"
+        End Try
+        FileUtils.Write(MarkerFile, Marker)
+        Return WebRoot
+    End Function
+
+    Private Sub RunBlueMap(JavaExe As String, Root As String, VersionText As String, ModsPath As String, OnProgress As Action(Of String), CancellationToken As Threading.CancellationToken)
+        Dim Args As String = $"-jar ""{EnsureAsciiJarPath()}"" -c ""{ToJavaPath(Root & "config")}"" -v {VersionText} -r -g"
+        If Not String.IsNullOrEmpty(ModsPath) Then Args &= $" -n ""{ModsPath}"""
+        Logger.Info($"BlueMap 渲染：{Args}")
+        Dim Tail As New List(Of String)
+        Dim OnLine As Action(Of String) =
+            Sub(Line As String)
+                HandleLine(Line, OnProgress)
+                If String.IsNullOrWhiteSpace(Line) Then Return
+                SyncLock Tail
+                    Tail.Add(Line.Trim())
+                    If Tail.Count > 40 Then Tail.RemoveAt(0)
+                End SyncLock
+            End Sub
         Using P As New Process()
             P.StartInfo.FileName = JavaExe
             P.StartInfo.Arguments = Args
-            P.StartInfo.WorkingDirectory = Root
+            P.StartInfo.WorkingDirectory = ToJavaPath(Root)
             P.StartInfo.UseShellExecute = False
             P.StartInfo.CreateNoWindow = True
             P.StartInfo.RedirectStandardOutput = True
             P.StartInfo.RedirectStandardError = True
-            AddHandler P.OutputDataReceived, Sub(s, e) HandleLine(e.Data, OnProgress)
-            AddHandler P.ErrorDataReceived, Sub(s, e) HandleLine(e.Data, OnProgress)
+            AddHandler P.OutputDataReceived, Sub(s, e) OnLine(e.Data)
+            AddHandler P.ErrorDataReceived, Sub(s, e) OnLine(e.Data)
             P.Start()
             P.BeginOutputReadLine()
             P.BeginErrorReadLine()
@@ -216,18 +391,24 @@ Public Module ModSaveBlueMap
                     Throw New System.OperationCanceledException()
                 End If
             End While
-            If P.ExitCode <> 0 Then Throw New Exception($"BlueMap 渲染失败（退出码 {P.ExitCode}），详情见日志")
+            If P.ExitCode <> 0 Then
+                Dim Detail As String = ""
+                SyncLock Tail
+                    Dim LastLines = Tail.Where(Function(l) l.Length > 0).ToList()
+                    If LastLines.Count > 6 Then LastLines = LastLines.Skip(LastLines.Count - 6).ToList()
+                    Detail = String.Join(vbCrLf, LastLines)
+                End SyncLock
+                Throw New Exception($"BlueMap 渲染失败（退出码 {P.ExitCode}）" & If(Detail = "", "", "：" & vbCrLf & Detail))
+            End If
         End Using
-        FileUtils.Write(MarkerFile, Marker)
-        Return Root & "web\"
-    End Function
+    End Sub
 
     Private Sub HandleLine(Line As String, OnProgress As Action(Of String))
         If String.IsNullOrWhiteSpace(Line) Then Return
         Logger.Info("[BlueMap] " & Line)
         If OnProgress Is Nothing Then Return
         If Line.Contains("updating map") Then
-            ' 从百分号往前取数字，避免把行首时间戳里的数字当成进度
+            
             Dim PercentMark As Integer = Line.LastIndexOf("%"c)
             If PercentMark > 0 Then
                 Dim Start As Integer = PercentMark - 1
@@ -244,14 +425,33 @@ Public Module ModSaveBlueMap
         End If
     End Sub
 
-    ''' <summary>
-    ''' 启动 BlueMap 自带网页服务器，返回访问地址；会先关掉之前启动的服务器。
-    ''' </summary>
+    Private Function IsJavaAtLeast21(JavaExe As String) As Boolean
+        Try
+            Dim Psi As New ProcessStartInfo(JavaExe, "-version") With {
+                .UseShellExecute = False,
+                .CreateNoWindow = True,
+                .RedirectStandardOutput = True,
+                .RedirectStandardError = True}
+            Using P As Process = Process.Start(Psi)
+                Dim Text As String = P.StandardError.ReadToEnd() & P.StandardOutput.ReadToEnd()
+                P.WaitForExit(5000)
+                Dim M As Match = Regex.Match(Text, "version ""(?:1\.)?(\d+)")
+                If M.Success Then Return CInt(M.Groups(1).Value) >= 21
+            End Using
+        Catch
+        End Try
+        Return True
+    End Function
+
+    
+    
+    
     Public Function StartServer(Info As ModSave.SaveInfo, JavaExe As String) As String
         Dim Root As String = GetRoot(Info)
         StopServer(Info.Path)
         CleanStaleServers()
         Dim Port As Integer = GetFreePort()
+        DirectoryUtils.Create(Root & "config\")
         FileUtils.Write(Root & "config\webserver.conf",
             "enabled: true" & vbCrLf &
             "webroot: ""web""" & vbCrLf &
@@ -259,8 +459,8 @@ Public Module ModSaveBlueMap
 
         Dim P As New Process()
         P.StartInfo.FileName = JavaExe
-        P.StartInfo.Arguments = $"-jar ""{BlueMapJarPath}"" -c ""{Root}config"" -w"
-        P.StartInfo.WorkingDirectory = Root
+        P.StartInfo.Arguments = $"-jar ""{EnsureAsciiJarPath()}"" -c ""{ToJavaPath(Root & "config")}"" -w"
+        P.StartInfo.WorkingDirectory = ToJavaPath(Root)
         P.StartInfo.UseShellExecute = False
         P.StartInfo.CreateNoWindow = True
         P.StartInfo.RedirectStandardOutput = True
@@ -303,16 +503,17 @@ Public Module ModSaveBlueMap
         End If
     End Sub
 
-    ''' <summary>
-    ''' 清理以前残留的 BlueMap 网页服务器进程（启动器异常退出时可能留下）。
-    ''' </summary>
+    
+    
+    
     Public Sub CleanStaleServers()
         Try
             Using Searcher As New ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'java.exe'")
                 For Each Obj As ManagementObject In Searcher.Get()
                     Dim Cmd As String = TryCast(Obj("CommandLine"), String)
                     If String.IsNullOrEmpty(Cmd) Then Continue For
-                    If Not Cmd.Contains("bluemap-") OrElse Not Cmd.Contains("PCL\Cache\BlueMap") Then Continue For
+                    If Not Cmd.Contains("bluemap-") Then Continue For
+                    If Not (Cmd.Contains("PCL\Cache\BlueMap") OrElse Cmd.Contains("BlueMapLinks")) Then Continue For
                     Dim TargetId As Integer = Convert.ToInt32(Obj("ProcessId"))
                     If ServerProcesses.Values.Any(Function(P) P.Id = TargetId) Then Continue For
                     Try

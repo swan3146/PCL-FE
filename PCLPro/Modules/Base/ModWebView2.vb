@@ -2,6 +2,13 @@
 
 Public Module ModWebView2
 
+    
+    Public ReadOnly Property IsLegacyOs As Boolean
+        Get
+            Return Environment.OSVersion.Version.Major < 10
+        End Get
+    End Property
+
     Public Function GetRuntimeVersion() As String
         Try
             Return If(CoreWebView2Environment.GetAvailableBrowserVersionString(), "")
@@ -12,6 +19,10 @@ Public Module ModWebView2
 
     Public Function EnsureRuntime(Optional Report As Action(Of String) = Nothing) As Boolean
         If Not String.IsNullOrEmpty(GetRuntimeVersion()) Then Return True
+        If IsLegacyOs Then
+            Logger.Warn("当前系统为 Windows 7 / 8.1，WebView2 运行时已不再支持该系统的自动安装")
+            Return False
+        End If
 
         Dim TempFolder As String = PathTemp & "WebView2\"
         DirectoryUtils.Create(TempFolder)

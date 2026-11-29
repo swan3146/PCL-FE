@@ -5,12 +5,12 @@ Public Module ModBase
 
 #Region "声明"
 
-    Public Const VersionBaseName As String = "1.4.0"
+    Public Const VersionBaseName As String = "1.4.1"
     Public Const CommitHash As String = ""
 #If RELEASE Then
-    Public Const VersionCode As Integer = 439
+    Public Const VersionCode As Integer = 440
 #Else
-    Public Const VersionCode As Integer = 439
+    Public Const VersionCode As Integer = 440
 #End If
 
     Public Const VersionDisplay As String = BuildTypeDisplay & " " & VersionBaseName
@@ -1172,7 +1172,8 @@ Public Module ModBase
             Dim Runner As String = IO.Path.Combine(RunnerDir, "PCLProUpdateRunner.exe")
 
             IO.File.Copy(CurExe, Runner, True)
-            Dim Info As New Diagnostics.ProcessStartInfo(Runner, "--update") With {
+            Dim UpdateArgs As String = $"--update ""{CurExe}"" ""{NewExe}"" {Diagnostics.Process.GetCurrentProcess().Id} 1"
+            Dim Info As New Diagnostics.ProcessStartInfo(Runner, UpdateArgs) With {
                 .CreateNoWindow = True,
                 .UseShellExecute = False,
                 .WorkingDirectory = RunnerDir}
@@ -1181,7 +1182,15 @@ Public Module ModBase
             Info.EnvironmentVariables("PCL_UPDATE_PID") = Diagnostics.Process.GetCurrentProcess().Id.ToString()
             Info.EnvironmentVariables("PCL_UPDATE_SELF") = Runner
             Info.EnvironmentVariables("PCL_UPDATE_RESTART") = "1"
-            Diagnostics.Process.Start(Info)
+            Try
+                Diagnostics.Process.Start(Info)
+            Catch ex As Exception When TypeOf ex Is ComponentModel.Win32Exception OrElse TypeOf ex Is UnauthorizedAccessException
+                Logger.Warn(ex, "普通权限启动更新进程失败，尝试以管理员权限启动")
+                Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo(Runner, UpdateArgs) With {
+                    .UseShellExecute = True,
+                    .Verb = "runas",
+                    .WorkingDirectory = RunnerDir})
+            End Try
             Logger.Info($"已启动自更新替换进程：{Runner}")
 
             FormMain.EndProgramForce()

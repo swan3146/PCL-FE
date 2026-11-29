@@ -466,7 +466,11 @@ Retry:
 
         Public SourcesOnce As New ConcurrentList(Of NetSource)
 
-        Private Retried As Boolean = False
+        Private RetryRounds As Integer = 0
+
+        Private RetryScheduled As Integer = 0
+
+        Private RetryWaiting As Integer = 0
 
         Private Function GetSource(Optional Id As Integer = 0) As NetSource
             If Id >= Sources.Count OrElse Id < 0 Then Id = 0
@@ -612,6 +616,8 @@ Retry:
 
         Public Function TryBeginThread() As NetThread
             Try
+
+                If RetryWaiting <> 0 Then Return Nothing
 
                 Dim StartPosition As Long, StartSource As NetSource = Nothing
                 Dim Th As Thread, ThreadInfo As NetThread
@@ -902,27 +908,42 @@ SourceBreak:
                         Fail(ex)
                     ElseIf HasAvailableSource() AndAlso Not IsMergeFailure Then
 
-                    ElseIf Not Retried Then
-
-                        If Not IsRangeNotSupported Then Logger.Warn($"{LocalName}：文件下载失败，正在自动重试……")
-                        Retried = True
-                        SyncLock LockSource
-                            SourcesOnce.Clear()
-                            For Each Source In Sources
-                                SourcesOnce.Add(Source)
-                                Source.IsFailed = True
-                            Next
-                        End SyncLock
-                        Reset()
-                        SyncLock LockState
-                            State = NetState.WaitingToDownload
-                        End SyncLock
                     ElseIf HasAvailableSource() AndAlso IsMergeFailure Then
 
                         Reset()
                         SyncLock LockState
                             State = NetState.WaitingToDownload
                         End SyncLock
+                    ElseIf RetryRounds < 3 AndAlso Not IsProgramEnding Then
+
+                        If Interlocked.CompareExchange(RetryScheduled, 1, 0) = 0 Then
+                            RetryRounds += 1
+                            
+                            If IsMergeFailure Then Reset()
+                            Dim Delay As Integer = If(RetryRounds = 1, 5000, If(RetryRounds = 2, 15000, 30000))
+                            Logger.Warn($"{LocalName}：所有下载源均不可用，{Delay \ 1000} 秒后自动重试（已保留 {StringUtils.FormatByteSize(DownloadDone)} 进度）")
+                            RetryWaiting = 1
+                            SyncLock LockSource
+                                SourcesOnce.Clear()
+                            End SyncLock
+                            RunInNewThread(
+                                Sub()
+                                    Try
+                                        Threading.Thread.Sleep(Delay)
+                                        If State >= NetState.Finished OrElse IsProgramEnding Then Return
+                                        SyncLock LockSource
+                                            For Each Source In Sources
+                                                Source.IsFailed = False
+                                                Source.FailCount = 0
+                                            Next
+                                        End SyncLock
+                                        Interlocked.Exchange(RetryWaiting, 0)
+                                        Logger.Info($"{LocalName}：已重新启用全部下载源，继续从断点下载")
+                                    Finally
+                                        Interlocked.Exchange(RetryScheduled, 0)
+                                    End Try
+                                End Sub, "下载断线重试")
+                        End If
                     Else
 
                         Logger.Info($"{LocalName}：已无可用下载源，下载失败")

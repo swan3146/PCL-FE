@@ -198,40 +198,110 @@ Friend Module ModSecret
     End Sub
 
     Public Sub UpdateReplaceFromEnvironment()
+        Dim Args As String() = Environment.GetCommandLineArgs()
         Dim OldPath As String = Environment.GetEnvironmentVariable("PCL_UPDATE_OLD")
         Dim NewPath As String = Environment.GetEnvironmentVariable("PCL_UPDATE_NEW")
         Dim OldPid As String = Environment.GetEnvironmentVariable("PCL_UPDATE_PID")
         Dim SelfPath As String = Environment.GetEnvironmentVariable("PCL_UPDATE_SELF")
         Dim Restart As Boolean = Environment.GetEnvironmentVariable("PCL_UPDATE_RESTART") = "1"
+        If Args.Length >= 5 AndAlso Args(1) = "--update" Then
+            OldPath = Args(2)
+            NewPath = Args(3)
+            OldPid = Args(4)
+            If Args.Length >= 6 Then Restart = Args(5) = "1"
+        End If
+        Dim LogPath As String = IO.Path.Combine(IO.Path.GetTempPath(), "PCL", "Update", "update.log")
+        Dim LogLines As New List(Of String)
+        Dim WriteLog As Action =
+            Sub()
+                Try
+                    IO.Directory.CreateDirectory(IO.Path.GetDirectoryName(LogPath))
+                    IO.File.WriteAllText(LogPath, String.Join(vbCrLf, LogLines), New Text.UTF8Encoding(False))
+                Catch
+                End Try
+            End Sub
+        LogLines.Add($"[{Now:yyyy-MM-dd HH:mm:ss}] 更新开始")
+        LogLines.Add($"旧文件：{OldPath}")
+        LogLines.Add($"新文件：{NewPath}")
+
         If String.IsNullOrEmpty(OldPath) OrElse String.IsNullOrEmpty(NewPath) Then
+            LogLines.Add("缺少更新路径参数")
+            WriteLog()
             Environment.Exit(1)
         End If
 
+        Dim StartTime As DateTime = Now
+        Dim WaitDeadline As DateTime = StartTime.AddSeconds(45)
+        Dim CopyDeadline As DateTime = StartTime.AddSeconds(60)
         Try
             Dim OldProcess As Diagnostics.Process = Diagnostics.Process.GetProcessById(CInt(OldPid))
-            OldProcess.WaitForExit(120 * 1000)
+            Dim RemainMs As Integer = CInt(Math.Max(1000, (WaitDeadline - Now).TotalMilliseconds))
+            If Not OldProcess.WaitForExit(RemainMs) Then LogLines.Add("等待旧进程退出超时（45 秒），继续尝试替换")
         Catch
         End Try
 
         Dim Replaced As Boolean = False
+        Dim BackupPath As String = ""
         If IO.File.Exists(NewPath) Then
-            For i = 1 To 60
+            Dim Attempt As Integer = 0
+            Do While Now < CopyDeadline
+                Attempt += 1
                 Try
                     IO.File.Copy(NewPath, OldPath, True)
                     Replaced = True
-                    Exit For
+                    Exit Do
                 Catch ex As Exception
-                    Threading.Thread.Sleep(250)
+                    LogLines.Add($"第 {Attempt} 次复制失败：{ex.GetType().Name}：{ex.Message}")
+                    If Attempt = 1 OrElse Attempt Mod 10 = 0 Then
+                        Dim Backup As String = OldPath & ".old-" & Now.ToString("yyyyMMddHHmmss")
+                        Try
+                            If IO.File.Exists(OldPath) AndAlso Not IO.File.Exists(Backup) Then
+                                IO.File.Move(OldPath, Backup)
+                                BackupPath = Backup
+                                LogLines.Add($"改名旧文件成功：{Backup}")
+                            End If
+                            IO.File.Copy(NewPath, OldPath, True)
+                            Replaced = True
+                            LogLines.Add("改名后复制成功")
+                            Exit Do
+                        Catch ex2 As Exception
+                            LogLines.Add($"改名回退失败：{ex2.GetType().Name}：{ex2.Message}")
+                            If Not String.IsNullOrEmpty(BackupPath) AndAlso Not IO.File.Exists(OldPath) AndAlso IO.File.Exists(BackupPath) Then
+                                Try
+                                    IO.File.Move(BackupPath, OldPath)
+                                    LogLines.Add("已把旧文件改回原名")
+                                    BackupPath = ""
+                                Catch ex3 As Exception
+                                    LogLines.Add($"恢复旧文件失败：{ex3.Message}")
+                                End Try
+                            End If
+                        End Try
+                    End If
+                    Threading.Thread.Sleep(300)
                 End Try
-            Next
+            Loop
+        Else
+            LogLines.Add("新文件不存在")
         End If
+        If Not Replaced AndAlso Not IO.File.Exists(OldPath) AndAlso Not String.IsNullOrEmpty(BackupPath) AndAlso IO.File.Exists(BackupPath) Then
+            Try
+                IO.File.Move(BackupPath, OldPath)
+                LogLines.Add("替换失败，已把旧文件改回原名")
+            Catch ex As Exception
+                LogLines.Add($"恢复旧文件失败：{ex.Message}")
+            End Try
+        End If
+        LogLines.Add($"替换结果：{If(Replaced, "成功", "失败")}，耗时 {(Now - StartTime).TotalSeconds:N1} 秒")
+        WriteLog()
 
         If Restart AndAlso IO.File.Exists(OldPath) Then
             Try
                 Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo(OldPath) With {
                     .UseShellExecute = True,
                     .WorkingDirectory = IO.Path.GetDirectoryName(OldPath)})
-            Catch
+            Catch ex As Exception
+                LogLines.Add($"重启失败：{ex.Message}")
+                WriteLog()
             End Try
         End If
 

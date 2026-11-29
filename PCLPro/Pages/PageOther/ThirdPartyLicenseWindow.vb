@@ -1,6 +1,6 @@
-''' <summary>
-''' 显示第三方组件的完整许可证文本。
-''' </summary>
+
+
+
 Public Class ThirdPartyLicenseWindow
     Inherits Window
 

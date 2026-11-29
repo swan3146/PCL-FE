@@ -2,9 +2,9 @@ Imports System.Windows.Input
 Imports System.Windows.Media
 Imports System.Windows.Media.Media3D
 
-''' <summary>
-''' 独立的 3D 地图预览窗口：把地形按方块列渲染成网格，支持旋转与缩放。
-''' </summary>
+
+
+
 Public Class SaveMapWindow
     Inherits Window
 
@@ -39,7 +39,7 @@ Public Class SaveMapWindow
         Viewport.Camera = Camera
         Root.Children.Add(Viewport)
 
-        ' 左上角信息
+        
         Dim InfoText As New TextBlock With {
             .Text = $"{Map.Width} × {Map.Depth} 方块 · 高度 {Map.MinY} ~ {Map.MaxY} · 覆盖率 {Map.Coverage}%",
             .FontSize = 12,
@@ -57,7 +57,7 @@ Public Class SaveMapWindow
             .IsHitTestVisible = False
         })
 
-        ' 左下角操作提示
+        
         Dim HintText As New TextBlock With {
             .Text = "左键拖动旋转 · 滚轮缩放",
             .FontSize = 12,
@@ -75,7 +75,7 @@ Public Class SaveMapWindow
             .IsHitTestVisible = False
         })
 
-        ' 右上角重置视角
+        
         Dim BtnReset As New Button With {
             .Content = "重置视角",
             .FontSize = 12,
@@ -96,9 +96,9 @@ Public Class SaveMapWindow
         UpdateCamera()
     End Sub
 
-    ''' <summary>
-    ''' 把地形数据构建成可冻结的 3D 模型，可在后台线程调用。
-    ''' </summary>
+    
+    
+    
     Public Shared Function CreateModel(Map As ModSave.TerrainMap) As Model3DGroup
         Dim Group As New Model3DGroup
         Dim Buckets As New Dictionary(Of Integer, MeshBuilder)()

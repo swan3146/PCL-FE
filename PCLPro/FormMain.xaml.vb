@@ -12,6 +12,19 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
 
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 440 Then
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑˃̵ᴗ˂̵)و 新增 重新支持 Windows 7 与 8.1 3D 地图预览在旧系统上会自动改用系统默认浏览器打开"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "( •̀ ω •́ )✧ 优化 下载游戏文件 模组与加载器时按真实下载速度自动选择更快的源 不再固定优先官方或镜像"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(｡•̀ᴗ-)✧ 优化 下载中途断网会保留进度并自动切换下载源 所有源都不可用时等待网络恢复后继续 不再从头重下"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "(๑•̀ㅂ•́)و✧ 优化 自动更新只在替换程序时等待 下载阶段不占用时间 最长等待一分钟"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 启动器放在中文目录时 自动更新提示没有权限"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 中文目录下 3D 地图渲染失败 渲染器与存档路径会自动转换成兼容路径"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "( •̀ ω •́ )✧ 修复 3D 地图在低版本存档或含模组方块时渲染失败 会自动回退并显示具体原因"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑•̀ㅂ•́)و✧ 修复 联机邀请窗口底部按钮显示不全 内容变长后窗口自动撑高 窄屏时按钮自动换行"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "(´･ω･`) 修复 联机邀请同步模组可能留下版本不匹配或校验失败的旧文件"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "(´･ω･`) 修复 邀请窗口在部分分辨率下可能超出屏幕范围"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(2, "(´･ω･`) 修复 未安装 Java 21 时 3D 地图的渲染提示不明确"))
+            End If
             If LastVersion < 439 Then
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑˃̵ᴗ˂̵)و 新增 联机邀请文件 联机页建房后点分享邀请文件 朋友拖进启动器即可自动同步模组 安装版本并加入房间"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(｡•̀ᴗ-)✧ 新增 邀请文件完整性校验 内容被修改过会拒绝加载 房间关闭时也会明确提示"))

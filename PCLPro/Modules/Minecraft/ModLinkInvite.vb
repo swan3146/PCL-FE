@@ -475,11 +475,22 @@ Public Module ModLinkInvite
                     Continue For
                 End If
                 Progress?.Invoke($"正在下载：{Entry.FileName}", Index, Total, (Index - 1) / Math.Max(1, Total))
-                NetDownloadByLoader(Url, Target)
-                If Not LinkInviteFileMatches(Target, Entry) Then
-                    Logger.Warn($"联机邀请：下载的模组校验失败 {Entry.FileName}")
-                    Unresolved.Add(Entry.FileName)
-                End If
+                Dim Temp As String = Target & ".part"
+                FileUtils.Delete(Temp)
+                Try
+                    NetDownloadByLoader(Url, Temp)
+                    If Not LinkInviteFileMatches(Temp, Entry) Then
+                        Logger.Warn($"联机邀请：下载的模组校验失败，已删除 {Entry.FileName}")
+                        FileUtils.Delete(Temp)
+                        Unresolved.Add(Entry.FileName)
+                    Else
+                        FileUtils.Delete(Target)
+                        IO.File.Move(Temp, Target)
+                    End If
+                Catch
+                    FileUtils.Delete(Temp)
+                    Throw
+                End Try
             Catch ex As Exception
                 Logger.Warn(ex, $"联机邀请：同步模组失败 {Entry.FileName}")
                 Unresolved.Add(Entry.FileName)
