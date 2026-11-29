@@ -1169,7 +1169,7 @@ Public Module ModBase
             Dim CurExe As String = PathExe
             Dim RunnerDir As String = IO.Path.Combine(PathTemp, "Update")
             IO.Directory.CreateDirectory(RunnerDir)
-            Dim Runner As String = IO.Path.Combine(RunnerDir, "PCLProUpdateRunner.exe")
+            Dim Runner As String = IO.Path.Combine(RunnerDir, "PCLFEUpdateRunner.exe")
 
             IO.File.Copy(CurExe, Runner, True)
             Dim UpdateArgs As String = $"--update ""{CurExe}"" ""{NewExe}"" {Diagnostics.Process.GetCurrentProcess().Id} 1"
@@ -1202,7 +1202,7 @@ Public Module ModBase
 
     Private Function UpdateHttpGet(Url As String) As String
         Dim Req As Net.HttpWebRequest = CType(Net.WebRequest.Create(Url), Net.HttpWebRequest)
-        Req.UserAgent = "PCLPro-Updater"
+        Req.UserAgent = "PCLFE-Updater"
         Req.Timeout = 8000
         Req.ReadWriteTimeout = 8000
         Req.AutomaticDecompression = Net.DecompressionMethods.GZip Or Net.DecompressionMethods.Deflate
@@ -1229,7 +1229,7 @@ Public Module ModBase
                                                   Try
                                                       Dim Req As Net.HttpWebRequest = CType(Net.WebRequest.Create(Prefixes(Index) & "https://github.com/" & UpdateRepo), Net.HttpWebRequest)
                                                       Req.Method = "HEAD"
-                                                      Req.UserAgent = "PCLPro-Updater"
+                                                      Req.UserAgent = "PCLFE-Updater"
                                                       Req.Timeout = 4000
                                                       Req.AllowAutoRedirect = True
                                                       Dim Start As Long = GetTimeMs()
@@ -1359,7 +1359,7 @@ Public Module ModBase
             Dim SourceText As String = If(String.IsNullOrEmpty(Prefix), "直连", Prefix.TrimEnd("/"c))
             Try
                 Dim Req As Net.HttpWebRequest = CType(Net.WebRequest.Create(Prefix & Url), Net.HttpWebRequest)
-                Req.UserAgent = "PCLPro-Updater"
+                Req.UserAgent = "PCLFE-Updater"
                 Req.Timeout = 20000
                 Req.ReadWriteTimeout = 60000
                 Req.AllowAutoRedirect = True
