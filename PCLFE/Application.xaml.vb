@@ -3,53 +3,12 @@ Imports System.Windows.Threading
 
 Public Class Application
 
-    Private Shared Sub EnsureExecutableName()
-        Try
-            Dim SelfPath As String = System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName
-            Dim Expected As String = Assembly.GetEntryAssembly().GetName().Name & ".exe"
-            If String.Equals(System.IO.Path.GetFileName(SelfPath), Expected, StringComparison.OrdinalIgnoreCase) Then Return
-            Dim Target As String = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SelfPath), Expected)
-            If System.IO.File.Exists(Target) Then
-
-                Try
-                    If Reflection.AssemblyName.GetAssemblyName(Target).Version >= Assembly.GetEntryAssembly().GetName().Version Then
-                        SyncExecutableConfig(SelfPath, Target)
-                        System.Diagnostics.Process.Start(Target)
-                        Environment.Exit(ProcessReturnValues.TaskDone)
-                    End If
-                Catch
-
-                End Try
-                Return
-            End If
-            System.IO.File.Copy(SelfPath, Target)
-            SyncExecutableConfig(SelfPath, Target)
-            System.Diagnostics.Process.Start(Target)
-            Environment.Exit(ProcessReturnValues.TaskDone)
-        Catch
-
-        End Try
-    End Sub
-
-    Private Shared Sub SyncExecutableConfig(SelfPath As String, TargetPath As String)
-        Try
-            Dim SourceConfig As String = SelfPath & ".config"
-            Dim TargetConfig As String = TargetPath & ".config"
-            If System.IO.File.Exists(SourceConfig) AndAlso Not System.IO.File.Exists(TargetConfig) Then
-                System.IO.File.Copy(SourceConfig, TargetConfig)
-            End If
-        Catch
-
-        End Try
-    End Sub
-
     Private Sub Application_Startup(sender As Object, e As StartupEventArgs) Handles Me.Startup
         Try
 
             MeloongCore.Main.Init("PCL")
             MeloongCore.Wpf.Main.Init()
 
-            If e.Args.Length = 0 Then EnsureExecutableName()
             If Not (e.Args.Contains("--update") OrElse e.Args.Contains("--gpu") OrElse e.Args.Contains("--memory")) Then
                 WaitingMutex(e)
                 Logger.Instance = New PclLogger With {.logFolder = Paths.BaseThenName, .MinLevel = If(ModeDebug, LogLevel.Trace, LogLevel.Info)}

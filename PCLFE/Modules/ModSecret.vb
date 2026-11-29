@@ -294,7 +294,7 @@ Friend Module ModSecret
         LogLines.Add($"替换结果：{If(Replaced, "成功", "失败")}，耗时 {(Now - StartTime).TotalSeconds:N1} 秒")
         WriteLog()
 
-        If Restart AndAlso IO.File.Exists(OldPath) Then
+        If Restart AndAlso Replaced AndAlso IO.File.Exists(OldPath) Then
             Try
                 Diagnostics.Process.Start(New Diagnostics.ProcessStartInfo(OldPath) With {
                     .UseShellExecute = True,
@@ -310,6 +310,12 @@ Friend Module ModSecret
                 IO.File.Delete(NewPath)
             Catch
             End Try
+            If Not String.IsNullOrEmpty(BackupPath) AndAlso IO.File.Exists(BackupPath) Then
+                Try
+                    IO.File.Delete(BackupPath)
+                Catch
+                End Try
+            End If
         End If
         If Not String.IsNullOrEmpty(SelfPath) AndAlso Not String.Equals(SelfPath, OldPath, StringComparison.OrdinalIgnoreCase) Then
             Try

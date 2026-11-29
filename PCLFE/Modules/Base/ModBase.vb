@@ -5,12 +5,12 @@ Public Module ModBase
 
 #Region "声明"
 
-    Public Const VersionBaseName As String = "1.4.1"
+    Public Const VersionBaseName As String = "1.4.2"
     Public Const CommitHash As String = ""
 #If RELEASE Then
-    Public Const VersionCode As Integer = 440
+    Public Const VersionCode As Integer = 441
 #Else
-    Public Const VersionCode As Integer = 440
+    Public Const VersionCode As Integer = 441
 #End If
 
     Public Const VersionDisplay As String = BuildTypeDisplay & " " & VersionBaseName

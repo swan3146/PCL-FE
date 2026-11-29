@@ -403,8 +403,8 @@
                     Try
                         Logger.Info($"加载背景图片：{Address}")
 
-                        If Not String.IsNullOrEmpty(Settings.Get(Of String)("UiVideoBackground")) Then
-                            Logger.Info("已设置静态背景图片，自动关闭视频背景")
+                        If Not String.IsNullOrEmpty(Settings.Get(Of String)("UiVideoBackground")) AndAlso Not String.IsNullOrEmpty(PreferredImage) Then
+                            Logger.Info("已选择静态背景图片，自动关闭视频背景")
                             FormMain.VideoBackgroundReset()
                             If FrmSetupUI IsNot Nothing Then FrmSetupUI.RefreshVideoBackgroundLabel()
                         End If

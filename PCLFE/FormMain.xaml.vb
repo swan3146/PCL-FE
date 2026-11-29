@@ -12,6 +12,12 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
 
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 441 Then
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 启动器文件名与程序名不一致时 会自动复制出第二个启动器文件"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 动态壁纸在每次重启启动器后被重置 需要重新选择"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "( •̀ ω •́ )✧ 修复 自动更新替换失败后仍会重启 可能反复进入更新流程"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "(´･ω･`) 修复 自动更新成功后残留旧版本备份文件"))
+            End If
             If LastVersion < 440 Then
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑˃̵ᴗ˂̵)و 新增 重新支持 Windows 7 与 8.1 3D 地图预览在旧系统上会自动改用系统默认浏览器打开"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "( •̀ ω •́ )✧ 优化 下载游戏文件 模组与加载器时按真实下载速度自动选择更快的源 不再固定优先官方或镜像"))
