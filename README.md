@@ -16,22 +16,22 @@ PCL  FE 是基于 [PCL2（Plain Craft Launcher 2）](https://github.com/Meloong-
 
 | 路径 | 说明 |
 | --- | --- |
-| `PCLPro/` | 启动器主工程（VB.NET + WPF，.NET Framework 4.8） |
+| `PCLFE/` | 启动器主工程（VB.NET + WPF，.NET Framework 4.8） |
 | `PCLCS/` | 伴随 C# 工程 |
 | `MeloongCore/` | 上游核心库（已随仓库以源码形式内置，不依赖子模块） |
-| `PCLPro.sln` | 解决方案文件 |
+| `PCLFE.sln` | 解决方案文件 |
 
 ## 构建
 
-环境要求：Windows 10/11、Visual Studio 2022（含 .NET 桌面开发与 VB 工作负载）、.NET Framework 4.8 目标包。
+环境要求：Windows 7 SP1 / 8.1 / 10 / 11、Visual Studio 2022（含 .NET 桌面开发与 VB 工作负载）、.NET Framework 4.8 目标包。
 
 ```powershell
 # 还原并编译 Release
-msbuild PCLPro.sln -t:Restore -p:Configuration=Release
-msbuild PCLPro\PCLPro.vbproj -p:Configuration=Release
+msbuild PCLFE.sln -t:Restore -p:Configuration=Release
+msbuild PCLFE\PCLFE.vbproj -p:Configuration=Release
 ```
 
-输出位于 `PCLPro\bin\Plain Craft Launcher Fork Enhanced.exe`。
+输出位于 `PCLFE\bin\Plain Craft Launcher Fork Enhanced.exe`。
 
 ## 分发
 

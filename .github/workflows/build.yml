@@ -2,11 +2,11 @@
 on:
   push:
     paths:
-      - 'PCLPro/**'
+      - 'PCLFE/**'
       - '.github/workflows/**'
   pull_request:
     paths:
-      - 'PCLPro/**'
+      - 'PCLFE/**'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -37,16 +37,16 @@ jobs:
         msbuild-architecture: x64
 
     - name: Restore NuGet Packages
-      run: msbuild PCLPro.sln -t:Restore -p:Configuration=${{ matrix.configuration }}
+      run: msbuild PCLFE.sln -t:Restore -p:Configuration=${{ matrix.configuration }}
 
     - name: Build Dependencies
       run: msbuild PCLCS\PCLCS.csproj -p:Configuration=${{ matrix.configuration }}
 
     - name: Build
-      run: msbuild PCLPro.sln -p:Configuration=${{ matrix.configuration }}
+      run: msbuild PCLFE.sln -p:Configuration=${{ matrix.configuration }}
 
     - name: Upload a Build Artifact
       uses: actions/upload-artifact@v4
       with:
         name: ${{ matrix.configuration }} ${{ env.describe }}
-        path: PCLPro\bin\Plain Craft Launcher Fork Enhanced.exe
+        path: PCLFE\bin\Plain Craft Launcher Fork Enhanced.exe
