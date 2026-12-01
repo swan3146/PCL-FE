@@ -12,6 +12,15 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
 
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 442 Then
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 下载模组时保存窗口有概率不弹出 点击无响应 也无法关闭"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "( •̀ ω •́ )✧ 修复 部分对话框从后台线程弹出导致启动器卡死 无法关闭"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑•̀ㅂ•́)و✧ 修复 无法与原版 PCL2 同时运行 会被误认为已经打开"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "( •̀ ω •́ )✧ 优化 内存优化改为只释放后台空闲程序的物理内存 正在运行的游戏与大型软件不会被换出"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "(´･ω･`) 优化 内存优化不再清空备用内存与文件缓存 减少对机械硬盘和固态的额外读写"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "(๑•̀ㅂ•́)و✧ 优化 内存优化会自动识别其它游戏 模拟器 大型软件 全屏程序和正在占用 CPU 的程序并跳过"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "( •̀ ω •́ )✧ 新增 检测到反作弊程序运行时自动跳过内存优化 避免任何账号风险"))
+            End If
             If LastVersion < 441 Then
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 启动器文件名与程序名不一致时 会自动复制出第二个启动器文件"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 动态壁纸在每次重启启动器后被重置 需要重新选择"))

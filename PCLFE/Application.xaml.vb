@@ -52,18 +52,17 @@ Public Class Application
                     End Try
                 ElseIf e.Args(0) = "--memory" Then
 
-                    Dim Ram = My.Computer.Info.AvailablePhysicalMemory
+                    Dim Ram As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
+                    Dim WsFreed As Long = 0
                     Try
-                        PageOtherTest.MemoryOptimizeInternal(False)
+                        WsFreed = PageOtherTest.MemoryOptimizeInternal(False)
                     Catch ex As Exception
                         MsgBox(ex.Message, MsgBoxStyle.Critical, "内存优化失败")
                         Environment.Exit(-1)
                     End Try
-                    If My.Computer.Info.AvailablePhysicalMemory < Ram Then
-                        Environment.Exit(0)
-                    Else
-                        Environment.Exit((My.Computer.Info.AvailablePhysicalMemory - Ram) / 1024)
-                    End If
+                    Dim Delta As Long = CLng(My.Computer.Info.AvailablePhysicalMemory) - Ram
+                    Dim FreedKb As Long = Math.Max(0L, Math.Max(Delta, WsFreed)) \ 1024
+                    Environment.Exit(CInt(Math.Min(FreedKb, Integer.MaxValue)))
                 End If
             End If
 
@@ -179,7 +178,7 @@ RetryCacheCheck:
         If BuildType = BuildTypes.Debug Then Return
         Try
             Dim MutexCreatedNew As Boolean
-            PclMutex = New Mutex(True, "PCL_SingletonMutex", MutexCreatedNew)
+            PclMutex = New Mutex(True, "PCLFE_SingletonMutex", MutexCreatedNew)
             If MutexCreatedNew Then Return
             Logger.Warn("已有一个 PCL 实例正在运行")
 
@@ -235,7 +234,7 @@ RetryCacheCheck:
             For Each Proc As Diagnostics.Process In Diagnostics.Process.GetProcesses()
                 Try
                     If Proc.MainWindowHandle = IntPtr.Zero Then Continue For
-                    If Proc.ProcessName.StartsWith("Plain Craft Launcher", StringComparison.OrdinalIgnoreCase) Then Return Proc.MainWindowHandle
+                    If Proc.ProcessName.Equals("Plain Craft Launcher Fork Enhanced", StringComparison.OrdinalIgnoreCase) Then Return Proc.MainWindowHandle
                 Catch
                 End Try
             Next

@@ -5,6 +5,9 @@ namespace MeloongCore.Wpf;
 public static class Dialogs {
 
     public static string? SaveFile(string title, string defaultFileName = "", string? defaultDirectory = null, IEnumerable<(string Extension, string Display)>? filter = null) {
+        if (System.Windows.Application.Current?.Dispatcher is { } saveDispatcher && !saveDispatcher.CheckAccess()) {
+            return saveDispatcher.Invoke(() => SaveFile(title, defaultFileName, defaultDirectory, filter));
+        }
         var filters = filter?.ToList();
         var dialog = new SaveFileDialog {
             AddExtension = true,
@@ -17,7 +20,9 @@ public static class Dialogs {
         }
 
         Logger.Info($"保存弹窗：{dialog.Title}（FileName={dialog.FileName}, InitialDirectory={dialog.InitialDirectory}, Filter={dialog.Filter}）");
-        if (dialog.ShowDialog() != true) return null;
+        var saveOwner = System.Windows.Application.Current?.MainWindow;
+        var saveShown = saveOwner is { IsLoaded: true } ? dialog.ShowDialog(saveOwner) : dialog.ShowDialog();
+        if (saveShown != true) return null;
 
         var result = dialog.FileName;
         Logger.Info($"保存弹窗返回：{result}");
@@ -31,6 +36,9 @@ public static class Dialogs {
     }
 
     public static List<string> SelectFile(string title, bool multiselect, string? defaultDirectory = null, OneOf<IEnumerable<(string[] Extensions, string Display)>, string>? filter = null) {
+        if (System.Windows.Application.Current?.Dispatcher is { } selectDispatcher && !selectDispatcher.CheckAccess()) {
+            return selectDispatcher.Invoke(() => SelectFile(title, multiselect, defaultDirectory, filter));
+        }
         var dialog = new OpenFileDialog {
             AddExtension = true,
             CheckFileExists = true,
@@ -51,7 +59,9 @@ public static class Dialogs {
         }
 
         Logger.Info($"选择文件弹窗：{dialog.Title}（Multiselect={dialog.Multiselect}, InitialDirectory={dialog.InitialDirectory}, Filter={dialog.Filter}）");
-        if (dialog.ShowDialog() != true) return [];
+        var selectOwner = System.Windows.Application.Current?.MainWindow;
+        var selectShown = selectOwner is { IsLoaded: true } ? dialog.ShowDialog(selectOwner) : dialog.ShowDialog();
+        if (selectShown != true) return [];
 
         var results = dialog.FileNames.Where(f => f.Contains(Path.DirectorySeparatorChar)).ToList();
         Logger.Info($"选择文件弹窗返回：{results.Join(",")}");
@@ -59,6 +69,9 @@ public static class Dialogs {
     }
 
     public static List<string> SelectFolder(string title, bool multiselect, string? defaultDirectory = null) {
+        if (System.Windows.Application.Current?.Dispatcher is { } folderDispatcher && !folderDispatcher.CheckAccess()) {
+            return folderDispatcher.Invoke(() => SelectFolder(title, multiselect, defaultDirectory));
+        }
         var dialog = new Ookii.Dialogs.Wpf.VistaFolderBrowserDialog {
             ShowNewFolderButton = true,
             Description = title,
@@ -68,7 +81,9 @@ public static class Dialogs {
         if (!string.IsNullOrEmpty(defaultDirectory) && DirectoryUtils.Exists(defaultDirectory!)) dialog.SelectedPath = defaultDirectory;
 
         Logger.Info($"选择文件夹弹窗：{dialog.Description}（Multiselect={dialog.Multiselect}, SelectedPath={dialog.SelectedPath}）");
-        if (dialog.ShowDialog() != true) return [];
+        var folderOwner = System.Windows.Application.Current?.MainWindow;
+        var folderShown = folderOwner is { IsLoaded: true } ? dialog.ShowDialog(folderOwner) : dialog.ShowDialog();
+        if (folderShown != true) return [];
 
         var results = dialog.SelectedPaths.Where(f => f.Contains(Path.DirectorySeparatorChar)).Select(PathUtils.AddSlashSuffix).ToList();
         Logger.Info($"选择文件夹弹窗返回：{results.Join(",")}");

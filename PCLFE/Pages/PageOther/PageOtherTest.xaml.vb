@@ -125,6 +125,8 @@
     Private Const SePrivilegeEnabled As Integer = &H2
     Private Const SystemMemoryListInformation As Integer = 80
     Private Const MemoryPurgeStandbyList As Integer = 4
+    Private Const MemoryPurgeLowPriorityStandbyList As Integer = 5
+    Private Const MemoryEmptyWorkingSets As Integer = 2
 
     <Runtime.InteropServices.StructLayout(Runtime.InteropServices.LayoutKind.Sequential)>
     Private Structure TcLuid
@@ -149,11 +151,11 @@
                                                   ByRef NewState As TcTokenPrivileges, BufferLength As Integer,
                                                   PreviousState As IntPtr, ReturnLength As IntPtr) As Boolean
     End Function
-    <System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function SetSystemFileCacheSize(MinimumFileCacheSize As IntPtr, MaximumFileCacheSize As IntPtr, Flags As Integer) As Boolean
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetForegroundWindow() As IntPtr
     End Function
-    <System.Runtime.InteropServices.DllImport("ntdll.dll")>
-    Private Shared Function NtSetSystemInformation(InfoClass As Integer, Info As IntPtr, Length As Integer) As Integer
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetWindowThreadProcessId(hWnd As IntPtr, ByRef ProcessId As Integer) As Integer
     End Function
 
     Private Shared Function EnablePrivilege(Name As String) As Boolean
@@ -171,26 +173,32 @@
         End Try
     End Function
 
-    Private Shared Sub PurgeStandbyList()
+    Private Shared Function GetForegroundProcessId() As Integer
         Try
-            Dim Buffer As IntPtr = Runtime.InteropServices.Marshal.AllocHGlobal(4)
-            Try
-                Runtime.InteropServices.Marshal.WriteInt32(Buffer, MemoryPurgeStandbyList)
-                NtSetSystemInformation(SystemMemoryListInformation, Buffer, 4)
-            Finally
-                Runtime.InteropServices.Marshal.FreeHGlobal(Buffer)
-            End Try
+            Dim Id As Integer = 0
+            GetWindowThreadProcessId(GetForegroundWindow(), Id)
+            Return Id
         Catch
+            Return 0
         End Try
-    End Sub
+    End Function
 
     Public Shared Sub MemoryOptimize(ShowHint As Boolean)
+        If IsAntiCheatRunning() Then
+            If ShowHint Then Hint("检测到反作弊程序正在运行，已跳过内存优化以避免任何账号风险。", HintType.Blue)
+            Return
+        End If
+        If Not ShowHint AndAlso My.Computer.Info.AvailablePhysicalMemory > My.Computer.Info.TotalPhysicalMemory * 0.7 Then
+            Logger.Info("内存优化：当前可用内存充足，跳过本次自动优化")
+            Return
+        End If
         Dim Before As Long = My.Computer.Info.AvailablePhysicalMemory
         Dim FreedKb As Long = 0
+        Dim WsFreed As Long = 0
         Dim Success As Boolean = False
         If WindowsUtils.HasAdminRole() Then
             Try
-                MemoryOptimizeInternal(False)
+                WsFreed = MemoryOptimizeInternal(False)
                 Success = True
             Catch ex As Exception
                 Logger.Warn(ex, "内存优化失败")
@@ -209,7 +217,7 @@
             If ShowHint Then Hint("已取消内存优化（需要管理员权限才能清理系统内存）。", HintType.Blue)
             Return
         End If
-        Dim Freed As Long = If(FreedKb > 0, FreedKb * 1024L, Math.Max(0L, CLng(My.Computer.Info.AvailablePhysicalMemory) - Before))
+        Dim Freed As Long = If(FreedKb > 0, FreedKb * 1024L, Math.Max(0L, Math.Max(CLng(My.Computer.Info.AvailablePhysicalMemory) - Before, WsFreed)))
         Logger.Info($"内存优化：清理了 {Math.Round(Freed / 1048576.0, 1)} MB 物理内存")
         If ShowHint Then
             Hint($"内存优化完成，共释放 {Math.Round(Freed / 1048576.0, 1)} MB 内存", HintType.Green)
@@ -217,46 +225,186 @@
         LastMemoryText = $"PCL 当前占用内存：{Math.Round(Process.GetCurrentProcess().WorkingSet64 / 1048576.0, 1)} MB"
     End Sub
 
-    Public Shared Sub MemoryOptimizeInternal(ShowHint As Boolean)
+    Public Shared Function MemoryOptimizeInternal(ShowHint As Boolean) As Long
         Dim SelfId As Integer = Process.GetCurrentProcess().Id
+        Dim ForegroundId As Integer = GetForegroundProcessId()
+        Dim WsFreed As Long = 0
+        Dim BeforeAvail As Long = CLng(My.Computer.Info.AvailablePhysicalMemory)
+        Dim MaxDelta As Long = 0
 
         EnablePrivilege("SeDebugPrivilege")
-        EnablePrivilege("SeProfileSingleProcessPrivilege")
-        EnablePrivilege("SeIncreaseQuotaPrivilege")
 
-        PurgeStandbyList()
-        Try
-
-            SetSystemFileCacheSize(New IntPtr(-1), New IntPtr(-1), 0)
-        Catch
-        End Try
+        Dim Targets As New List(Of Process)
+        Dim CpuBefore As New Dictionary(Of Integer, TimeSpan)
+        Dim FullscreenIds As HashSet(Of Integer) = GetFullscreenProcessIds()
         For Each Proc As Process In Process.GetProcesses()
+            Dim Keep As Boolean = False
+            If Proc.Id <> SelfId AndAlso Proc.Id <> ForegroundId AndAlso Not FullscreenIds.Contains(Proc.Id) Then
+                Dim Name As String = ""
+                Try
+                    Name = Proc.ProcessName
+                Catch
+                End Try
+                Dim Ws As Long = 0
+                Try
+                    Ws = Proc.WorkingSet64
+                Catch
+                End Try
+                Dim Cpu As TimeSpan = TimeSpan.Zero
+                Dim CpuOk As Boolean = False
+                Try
+                    Cpu = Proc.TotalProcessorTime
+                    CpuOk = True
+                Catch
+                End Try
+                If Name.Length > 0 AndAlso CpuOk AndAlso Ws >= 33554432L AndAlso Not IsHeavyProcess(Name.ToLowerInvariant()) Then
+                    CpuBefore(Proc.Id) = Cpu
+                    Targets.Add(Proc)
+                    Keep = True
+                End If
+            End If
+            If Not Keep Then Proc.Dispose()
+        Next
+
+        Thread.Sleep(250)
+
+        Dim Trimmed As Integer = 0
+        For Each Proc As Process In Targets
+            Dim Idle As Boolean = False
             Try
-                If Proc.Id <> SelfId Then
+                Idle = (Proc.TotalProcessorTime - CpuBefore(Proc.Id)).TotalMilliseconds < 8
+            Catch
+            End Try
+            If Idle Then
+                Try
+                    Dim BeforeWs As Long = Proc.WorkingSet64
                     Dim Handle As IntPtr = OpenProcess(ProcessQueryInformation Or ProcessSetQuota, False, Proc.Id)
                     If Handle <> IntPtr.Zero Then
                         Try
-                            EmptyWorkingSet(Handle)
+                            If EmptyWorkingSet(Handle) Then WsFreed += Math.Max(0L, BeforeWs - Proc.WorkingSet64)
                         Finally
                             CloseHandle(Handle)
                         End Try
                     End If
-                End If
-            Catch ex As Exception
-
-            Finally
-                Proc.Dispose()
-            End Try
+                Catch
+                End Try
+                Trimmed += 1
+                If Trimmed Mod 16 = 0 Then Thread.Sleep(10)
+            End If
+            Proc.Dispose()
         Next
+
+        Thread.Sleep(300)
+        MaxDelta = Math.Max(MaxDelta, CLng(My.Computer.Info.AvailablePhysicalMemory) - BeforeAvail)
+
         Try
             GC.Collect(2, GCCollectionMode.Forced, True)
             GC.WaitForPendingFinalizers()
             GC.Collect(2, GCCollectionMode.Forced, True)
+            Dim SelfWs As Long = Process.GetCurrentProcess().WorkingSet64
             EmptyWorkingSet(Process.GetCurrentProcess().Handle)
+            WsFreed += Math.Max(0L, SelfWs - Process.GetCurrentProcess().WorkingSet64)
         Catch ex As Exception
             Logger.Trace(ex, "清空工作集失败")
         End Try
-    End Sub
+
+        Thread.Sleep(300)
+        MaxDelta = Math.Max(MaxDelta, CLng(My.Computer.Info.AvailablePhysicalMemory) - BeforeAvail)
+
+        Thread.Sleep(200)
+
+        Thread.Sleep(300)
+        MaxDelta = Math.Max(MaxDelta, CLng(My.Computer.Info.AvailablePhysicalMemory) - BeforeAvail)
+        Return Math.Max(MaxDelta, WsFreed)
+    End Function
+
+    Private Shared ReadOnly HeavyProcessNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "java", "javaw", "steam", "steamwebhelper", "epicgameslauncher", "battle.net", "agent", "origin", "eadesktop",
+        "eabackgroundservice", "wegame", "tgp", "riotclientservices", "leagueclient", "leagueclientux", "valorant",
+        "valorant-win64-shipping", "photoshop", "illustrator", "afterfx", "premiere pro", "blender", "resolve",
+        "obs64", "obs32", "vmware-vmx", "virtualboxvm", "dolphin", "rpcs3", "yuzu", "cemu", "pcsx2", "bluestacks",
+        "bluestacks_nxt", "hd-player", "ldplayer", "dnplayer", "mumuvmm", "noxvmhandle", "ldvboxheadless", "godot", "unrealeditor",
+        "deltaforce", "deltaforceclient", "crossfire", "crossfirex", "dnf", "nsh", "genshinimpact", "yuanshen", "starrail",
+        "zenlesszonezero", "wutheringwaves", "naraka", "narakabladepoint", "pubg", "gameloop", "aow_exe", "league of legends",
+        "cs2", "csgo", "dota2", "gta5", "gtav", "rdr2", "eldenring", "cyberpunk2077", "palworld", "minecraft.windows"
+    }
+
+    Private Shared Function IsHeavyProcess(Name As String) As Boolean
+        If String.IsNullOrEmpty(Name) Then Return False
+        If HeavyProcessNames.Contains(Name) Then Return True
+        If Name.Contains("-shipping") Then Return True
+        Return Name.Contains("emulator") OrElse Name.Contains("emupc")
+    End Function
+
+    Private Structure WinRect
+        Public Left As Integer
+        Public Top As Integer
+        Public Right As Integer
+        Public Bottom As Integer
+    End Structure
+
+    Private Delegate Function EnumWindowsProc(hWnd As IntPtr, lParam As IntPtr) As Boolean
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function EnumWindows(lpEnumFunc As EnumWindowsProc, lParam As IntPtr) As Boolean
+    End Function
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function IsWindowVisible(hWnd As IntPtr) As Boolean
+    End Function
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetWindowRect(hWnd As IntPtr, ByRef lpRect As WinRect) As Boolean
+    End Function
+
+    Private Shared Function GetFullscreenProcessIds() As HashSet(Of Integer)
+        Dim Ids As New HashSet(Of Integer)
+        Try
+            Dim ScreenW As Double = SystemParameters.PrimaryScreenWidth
+            Dim ScreenH As Double = SystemParameters.PrimaryScreenHeight
+            EnumWindows(Function(hWnd As IntPtr, lParam As IntPtr) As Boolean
+                            Try
+                                If IsWindowVisible(hWnd) Then
+                                    Dim R As WinRect
+                                    If GetWindowRect(hWnd, R) Then
+                                        Dim Width As Double = R.Right - R.Left
+                                        Dim Height As Double = R.Bottom - R.Top
+                                        If Width >= ScreenW * 0.85 AndAlso Height >= ScreenH * 0.85 Then
+                                            Dim Id As Integer = 0
+                                            GetWindowThreadProcessId(hWnd, Id)
+                                            If Id > 0 Then Ids.Add(Id)
+                                        End If
+                                    End If
+                                End If
+                            Catch
+                            End Try
+                            Return True
+                        End Function, IntPtr.Zero)
+        Catch ex As Exception
+            Logger.Trace(ex, "识别全屏程序失败")
+        End Try
+        Return Ids
+    End Function
+
+    Private Shared Function IsAntiCheatRunning() As Boolean
+        Try
+            For Each Proc As Process In Process.GetProcesses()
+                Try
+                    Dim Name As String = Proc.ProcessName.ToLowerInvariant()
+                    If Name.StartsWith("ace-") OrElse Name.Contains("anticheat") OrElse Name.StartsWith("sguard") OrElse
+                       Name.Contains("tenprotect") OrElse Name.StartsWith("tp3") OrElse Name.Contains("gameguard") OrElse
+                       Name.Contains("xigncode") OrElse Name.StartsWith("xhunter") OrElse Name.Contains("easyanticheat") OrElse
+                       Name = "beservice" OrElse Name = "vgc" OrElse Name = "vgtray" OrElse Name.StartsWith("ace_") Then
+                        Return True
+                    End If
+                Catch
+                Finally
+                    Proc.Dispose()
+                End Try
+            Next
+            Return False
+        Catch ex As Exception
+            Return False
+        End Try
+    End Function
 
     Private Shared Function GetFolderSize(Folder As String) As Long
         Dim Total As Long = 0
@@ -423,12 +571,13 @@
     Private Sub BtnTestMemory_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnTestMemory.Click
 
         Dim Choice As Integer = MyMsgBox(
-            "内存优化会清空系统的备用内存与文件缓存，并把各程序的内存换出到页面文件。" & vbCrLf &
-            "· 执行后短时间内程序与游戏读盘会变慢，机械硬盘尤其明显；" & vbCrLf &
-            "· 这是实验性功能，内存充裕的电脑上可能看不出明显效果；" & vbCrLf &
+            "内存优化会把后台程序占用的物理内存换出，让正在运行的游戏和大型软件获得更多可用内存。" & vbCrLf &
+            "· 正在使用的游戏和前台程序不会被换出，避免卡顿；" & vbCrLf &
+            "· 会自动识别其它正在运行的游戏、模拟器与大型软件并跳过；" & vbCrLf &
+            "· 不会清理系统文件缓存，也不会额外读写硬盘；" & vbCrLf &
             "· 需要管理员权限，会弹出 UAC 提示。" & vbCrLf & vbCrLf &
             "建议在启动游戏前执行。确定继续吗？",
-            "内存优化（实验性）", "继续优化", "取消", IsWarn:=True)
+            "内存优化", "继续优化", "取消", IsWarn:=True)
         If Choice <> 1 Then Return
         RunInThread(
         Sub()
