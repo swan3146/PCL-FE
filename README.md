@@ -1,6 +1,6 @@
 ﻿﻿# PCL  FE（Plain Craft Launcher Fork Enhanced）
 
-PCL  FE 是基于 [PCL2（Plain Craft Launcher 2）](https://github.com/Meloong-Git/PCL) 二次开发的 Minecraft 启动器修改版，作者：paopao340。
+PCL  FE 是基于 [PCL2（Plain Craft Launcher 2）](https://github.com/Meloong-Git/PCL) 二次开发的 Minecraft 启动器修改版，作者：paopao340 swan3146
 
 > 本项目为第三方修改版，非 PCL 官方仓库。PCL 及其相关知识产权归原作者龙腾猫跃所有，本项目继续沿用上游的[《PCL 存储库合理使用指南》](https://github.com/Meloong-Git/PCL/blob/main/LICENCE)，并以同一份指南作为使用协议。
 
@@ -8,7 +8,7 @@ PCL  FE 是基于 [PCL2（Plain Craft Launcher 2）](https://github.com/Meloong-
 
 - 内置陶瓦联机（Terracotta），开房即用，房间码形如 `U/XXXX-XXXX-XXXX-XXXX`，无需端口映射
 - 外置登录（Authlib-Injector）与微软登录流程修复
-- 精简冗余模块，界面与动效保持 PCL2 原版（不做额外玻璃/发光特效）
+- 精简冗余模块，界面与动效保持 PCL2 原版（添加额外玻璃主题）
 - 材质下载回退、地图壁纸支持
 - 移除动态视频壁纸（避免随包分发素材的版权与体积问题），仅保留原生静态壁纸
 
