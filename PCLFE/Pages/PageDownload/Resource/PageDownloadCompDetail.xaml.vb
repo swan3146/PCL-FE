@@ -499,41 +499,42 @@ GroupDone:
                 If File.ResourceType = ResourceTypes.Mod Then FileName = FileName.Replace("~", "-")
 
                 Dim DepCandidates As New List(Of Tuple(Of ResourceProject, ResourceVersion))
-                If File.ResourceType = ResourceTypes.Mod Then
+                If IsDependencyCheckableType(File.ResourceType) Then
                     Try
                         DepCandidates = GetSuitableDependencyFiles(File)
                         If DepCandidates.Any Then Logger.Info($"检测到 {DepCandidates.Count} 个前置候选：{DepCandidates.Select(Function(d) d.Item1.TranslatedName).Join("、")}")
                     Catch ex As Exception
-                        Logger.Warn(ex, "获取 Mod 前置列表失败")
+                        Logger.Warn(ex, "获取资源前置列表失败")
                     End Try
                 End If
+                Dim DefaultRoot As String = RemoveResourceSubFolder(DefaultFolder)
+                Dim InstalledDeps As New List(Of String)
+                Dim DepFiles As New List(Of Tuple(Of ResourceProject, ResourceVersion))
+                Dim InstalledScanCache As New Dictionary(Of String, HashSet(Of String))(StringComparer.OrdinalIgnoreCase)
+                For Each Dep In DepCandidates
+                    Dim DepInstallFolder As String = GetDependencyFolder(DefaultFolder, DefaultRoot, DependencyTargetType(Dep.Item2.ResourceType))
+                    If IsDependencyInstalled(DepInstallFolder, Dep.Item2.ResourceType, Dep.Item1, InstalledScanCache) Then
+                        InstalledDeps.Add(Dep.Item1.TranslatedName)
+                    Else
+                        DepFiles.Add(Dep)
+                    End If
+                Next
+                If InstalledDeps.Any Then Logger.Info($"已安装的前置，跳过下载：{InstalledDeps.Join("、")}")
+                Dim DescLabel As String = If(String.IsNullOrEmpty(Desc), "资源", Desc.Trim)
                 RunInUi(
                 Sub()
 
-                    Dim DepFiles As New List(Of Tuple(Of ResourceProject, ResourceVersion))
-                    If File.ResourceType = ResourceTypes.Mod AndAlso DepCandidates.Any Then
-
-                        Dim InstalledDeps As New List(Of String)
-                        For Each Dep In DepCandidates
-                            If IsDependencyInstalled(DefaultFolder, Dep.Item1) Then
-                                InstalledDeps.Add(Dep.Item1.TranslatedName)
-                            Else
-                                DepFiles.Add(Dep)
-                            End If
-                        Next
-                        If InstalledDeps.Any Then Logger.Info($"已安装的前置，跳过下载：{InstalledDeps.Join("、")}")
-                        If DepFiles.Any Then
-                            Dim DepNames As String = DepFiles.Select(Function(d) d.Item1.TranslatedName).Join("、")
-                            Dim InstalledHint As String = If(InstalledDeps.Any, vbCrLf & $"（检测到 {InstalledDeps.Count} 个前置已安装，将自动跳过：{InstalledDeps.Join("、")}）", "")
-                            If MyMsgBox($"检测到该 Mod 需要 {DepFiles.Count} 个前置：{DepNames}。{InstalledHint}" & vbCrLf & vbCrLf &
-                                        "要一并下载这些前置吗？下载时会自动跳过保存位置中已存在的前置。", "自动补全前置", "一并下载", "不用了") = 1 Then
-                                Logger.Info($"用户确认一并下载前置：{DepNames}")
-                            Else
-                                DepFiles.Clear()
-                            End If
-                        ElseIf InstalledDeps.Any Then
-                            Hint($"该 Mod 需要的 {InstalledDeps.Count} 个前置均已安装，无需重复下载", HintType.Green)
+                    If DepFiles.Any Then
+                        Dim DepNames As String = DepFiles.Select(Function(d) d.Item1.TranslatedName).Join("、")
+                        Dim InstalledHint As String = If(InstalledDeps.Any, vbCrLf & $"（检测到 {InstalledDeps.Count} 个前置已安装，将自动跳过：{InstalledDeps.Join("、")}）", "")
+                        If MyMsgBox($"检测到该{DescLabel}需要 {DepFiles.Count} 个前置：{DepNames}。{InstalledHint}" & vbCrLf & vbCrLf &
+                                    "要一并下载这些前置吗？会按类型自动放入对应的 mods、resourcepacks 等文件夹，并跳过已存在的前置。", "自动补全前置", "一并下载", "不用了") = 1 Then
+                            Logger.Info($"用户确认一并下载前置：{DepNames}")
+                        Else
+                            DepFiles.Clear()
                         End If
+                    ElseIf InstalledDeps.Any Then
+                        Hint($"该{DescLabel}需要的 {InstalledDeps.Count} 个前置均已安装，无需重复下载", HintType.Green)
                     End If
 
                     Dim Target As String
@@ -550,11 +551,15 @@ GroupDone:
                     Dim DownloadList As New List(Of NetFile) From {
                         File.ToNetFile(Target, If(TargetResourceType = ResourceTypes.Any, ResourceVersion.DownloadReason.Dependency, ResourceVersion.DownloadReason.Standalone))
                     }
+                    Dim DepFileNameSet As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                     For Each Dep In DepFiles
-                        Dim DepTarget As String = DepFolder & "\" & Dep.Item2.FileName
+                        If Not DepFileNameSet.Add(Dep.Item2.FileName) Then Continue For
+                        Dim DepTargetFolder As String = GetDependencyFolder(DepFolder, DefaultRoot, DependencyTargetType(Dep.Item2.ResourceType))
+                        Dim DepTarget As String = DepTargetFolder & "\" & Dep.Item2.FileName
                         If FileUtils.Exists(DepTarget) Then
                             Logger.Info($"前置已存在，跳过下载：{Dep.Item2.FileName}")
                         Else
+                            DirectoryUtils.Create(DepTargetFolder)
                             DownloadList.Add(Dep.Item2.ToNetFile(DepTarget, ResourceVersion.DownloadReason.Dependency))
                         End If
                     Next
@@ -576,71 +581,153 @@ GroupDone:
         End Sub, "Download Resource Detail Save")
     End Sub
 
+    Private Shared ReadOnly DependencyCache As New Dictionary(Of String, List(Of Tuple(Of ResourceProject, ResourceVersion)))
+
+    Private Shared Function IsDependencyCheckableType(Type As ResourceTypes) As Boolean
+        Return Type.HasFlagF(ResourceTypes.Mod) OrElse Type.HasFlagF(ResourceTypes.ResourcePack) OrElse
+               Type.HasFlagF(ResourceTypes.Shader) OrElse Type.HasFlagF(ResourceTypes.DataPack)
+    End Function
+
+    Private Shared Function DependencyTargetType(Type As ResourceTypes) As ResourceTypes
+        If Type.HasFlagF(ResourceTypes.ResourcePack) Then Return ResourceTypes.ResourcePack
+        If Type.HasFlagF(ResourceTypes.Shader) Then Return ResourceTypes.Shader
+        If Type.HasFlagF(ResourceTypes.Mod) Then Return ResourceTypes.Mod
+        If Type.HasFlagF(ResourceTypes.DataPack) Then Return ResourceTypes.DataPack
+        Return Type
+    End Function
+
+    Private Shared Function RemoveResourceSubFolder(Folder As String) As String
+        If String.IsNullOrEmpty(Folder) Then Return Folder
+        Dim Clean As String = Folder.TrimEnd("\"c, "/"c)
+        Select Case PathUtils.GetLastPart(Clean).ToLower
+            Case "mods", "resourcepacks", "shaderpacks", "datapacks", "saves"
+                Return PathUtils.RemoveLastPart(Clean)
+            Case Else
+                Return Clean
+        End Select
+    End Function
+
+    Private Shared Function GetDependencyFolder(SelectedFolder As String, DefaultRoot As String, Type As ResourceTypes) As String
+        If Type = ResourceTypes.Mod Then Return SelectedFolder
+        Dim SubFolder As String = ModFavorite.GetTargetFolder(Type)
+        If String.IsNullOrEmpty(SubFolder) Then Return SelectedFolder
+        Dim Root As String = RemoveResourceSubFolder(SelectedFolder)
+        If Root = SelectedFolder.TrimEnd("\"c, "/"c) AndAlso Not String.IsNullOrEmpty(DefaultRoot) Then Root = DefaultRoot
+        Return Root & "\" & SubFolder.TrimEnd("\"c)
+    End Function
+
+    Private Shared Function NormalizeFileKeyword(Raw As String) As String
+        If String.IsNullOrEmpty(Raw) Then Return ""
+        Dim Builder As New Text.StringBuilder
+        For Each C As Char In Raw.ToLower
+            If Char.IsLetterOrDigit(C) Then Builder.Append(C)
+        Next
+        Return Builder.ToString()
+    End Function
+
+    Private Shared Function IsInstalledFileType(Ext As String, Type As ResourceTypes) As Boolean
+        Ext = Ext.ToLower
+        Select Case Type
+            Case ResourceTypes.ResourcePack, ResourceTypes.Shader, ResourceTypes.DataPack
+                Return Ext = "zip"
+            Case Else
+                Return Ext = "jar" OrElse Ext = "litemod"
+        End Select
+    End Function
+
     Private Function GetSuitableDependencyFiles(File As ResourceVersion) As List(Of Tuple(Of ResourceProject, ResourceVersion))
         Dim Result As New List(Of Tuple(Of ResourceProject, ResourceVersion))
-        If File.ResourceType <> ResourceTypes.Mod OrElse Not File.Dependencies.Any Then Return Result
-        For Each DepId In File.Dependencies
-            Dim DepProject As ResourceProject = Nothing
-            If ResourceProject.Cache.ContainsKey(DepId) Then
-                DepProject = ResourceProject.Cache(DepId)
-            Else
+        If Not IsDependencyCheckableType(File.ResourceType) Then Return Result
+
+        Dim CacheKey As String = CInt(Project.Platform) & "|" & File.Id
+        SyncLock DependencyCache
+            If DependencyCache.ContainsKey(CacheKey) Then
+                Logger.Info($"命中前置扫描缓存：{Project.RawName}（{DependencyCache(CacheKey).Count} 个前置）")
+                Return DependencyCache(CacheKey).ToList
+            End If
+        End SyncLock
+
+        Dim Pending As New Queue(Of Tuple(Of ResourceVersion, Integer))
+        Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(File, 0))
+        Dim Visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {Project.Id}
+        While Pending.Any()
+            Dim Current = Pending.Dequeue()
+            If Current.Item2 >= 6 OrElse Result.Count >= 32 Then Continue While
+            For Each DepId In Current.Item1.RequiredDependencies
+                If String.IsNullOrWhiteSpace(DepId) OrElse Not Visited.Add(DepId) Then Continue For
+                Dim DepProject As ResourceProject
                 Try
                     DepProject = ResourceProject.FromProjectId(DepId, Project.Platform)
                 Catch ex As Exception
                     Logger.Warn($"获取前置项目 {DepId} 的信息失败：{ex.Message}")
                     Continue For
                 End Try
-            End If
-            Try
-                Dim DepVersions = ResourceVersion.FromProjectId(DepId, Project.Platform)
-                Dim DepFile = DepVersions.Where(Function(v) v.DownloadAvailable AndAlso
-                    v.GameVersions.Any(Function(g) File.GameVersions.Contains(g)) AndAlso
-                    (v.ModLoaders = ModLoaders.None OrElse File.ModLoaders = ModLoaders.None OrElse v.ModLoaders.Flags.Intersect(File.ModLoaders.Flags).Any)).
-                    OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
-                If DepFile Is Nothing Then
-
-                    DepFile = DepVersions.Where(Function(v) v.DownloadAvailable AndAlso
-                        (Not v.GameVersions.Any() OrElse v.GameVersions.Any(Function(g) g.Contains("未知"))) AndAlso
-                        (v.ModLoaders = ModLoaders.None OrElse File.ModLoaders = ModLoaders.None OrElse v.ModLoaders.Flags.Intersect(File.ModLoaders.Flags).Any)).
-                        OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
-                End If
-                If DepFile IsNot Nothing Then
+                Try
+                    Dim DepVersions = ResourceVersion.FromProjectId(DepId, Project.Platform, LoadDependencies:=False)
+                    Dim DepFile = SelectDependencyFile(DepVersions, File)
+                    If DepFile Is Nothing Then
+                        Logger.Warn($"前置 {DepProject.TranslatedName} 没有与当前资源版本匹配的可用版本")
+                        Continue For
+                    End If
+                    If Not IsDependencyCheckableType(DepFile.ResourceType) Then
+                        Logger.Info($"前置 {DepProject.TranslatedName} 的类型为 {DepFile.ResourceType}，跳过自动下载")
+                        Continue For
+                    End If
                     Result.Add(New Tuple(Of ResourceProject, ResourceVersion)(DepProject, DepFile))
-                Else
-                    Logger.Warn($"前置 {DepProject.TranslatedName} 没有与当前 Mod 版本匹配的可用版本")
-                End If
-            Catch ex As Exception
-                Logger.Warn($"获取前置 {DepProject.TranslatedName} 的版本列表失败：{ex.Message}")
-            End Try
-        Next
+                    Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(DepFile, Current.Item2 + 1))
+                Catch ex As Exception
+                    Logger.Warn($"获取前置 {DepProject.TranslatedName} 的版本列表失败：{ex.Message}")
+                End Try
+            Next
+        End While
+
+        SyncLock DependencyCache
+            If DependencyCache.Count > 200 Then DependencyCache.Clear()
+            DependencyCache(CacheKey) = Result.ToList
+        End SyncLock
         Return Result
     End Function
 
-    Private Function IsDependencyInstalled(Folder As String, DepProject As ResourceProject) As Boolean
+    Private Shared Function SelectDependencyFile(DepVersions As List(Of ResourceVersion), BaseFile As ResourceVersion) As ResourceVersion
+        If DepVersions Is Nothing OrElse Not DepVersions.Any() Then Return Nothing
+        Dim NeedLoader As Boolean = BaseFile.ModLoaders <> ModLoaders.None
+        Dim Candidates = DepVersions.Where(Function(v) v.DownloadAvailable)
+        If NeedLoader Then
+            Candidates = Candidates.Where(Function(v) v.ModLoaders = ModLoaders.None OrElse v.ModLoaders.Flags.Intersect(BaseFile.ModLoaders.Flags).Any)
+        End If
+        Dim CandidateList = Candidates.ToList()
+        If Not CandidateList.Any() Then Return Nothing
+        Dim Matched = CandidateList.Where(Function(v) v.GameVersions IsNot Nothing AndAlso BaseFile.GameVersions IsNot Nothing AndAlso
+            v.GameVersions.Any(Function(g) BaseFile.GameVersions.Contains(g))).
+            OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
+        If Matched IsNot Nothing Then Return Matched
+        Return CandidateList.Where(Function(v) (v.GameVersions Is Nothing) OrElse Not v.GameVersions.Any() OrElse v.GameVersions.Any(Function(g) g.Contains("未知"))).
+            OrderByDescending(Function(v) v.ReleaseDate).FirstOrDefault()
+    End Function
+
+    Private Function IsDependencyInstalled(Folder As String, Type As ResourceTypes, DepProject As ResourceProject,
+                                           ScanCache As Dictionary(Of String, HashSet(Of String))) As Boolean
         Try
-            If Not Directory.Exists(Folder) Then Return False
-            Dim Normalize As Func(Of String, String) =
-                Function(Raw As String) As String
-                    If Raw Is Nothing Then Return ""
-                    Dim Builder As New Text.StringBuilder
-                    For Each C As Char In Raw.ToLower
-                        If Char.IsLetterOrDigit(C) Then Builder.Append(C)
-                    Next
-                    Return Builder.ToString()
-                End Function
-            Dim RawName As String = Normalize(DepProject.RawName)
-            Dim Translated As String = Normalize(DepProject.TranslatedName)
-            For Each DepFile As String In Directory.GetFiles(Folder, "*.*", SearchOption.AllDirectories)
-                Dim Ext As String = PathUtils.GetExtension(DepFile).ToLower
-                If Ext <> "jar" AndAlso Ext <> "litemod" Then Continue For
-                Dim NameText As String = Normalize(PathUtils.GetFileNameWithoutExtension(DepFile))
-                If NameText.Length < 4 Then Continue For
+            If String.IsNullOrEmpty(Folder) OrElse Not Directory.Exists(Folder) Then Return False
+            Dim Names As HashSet(Of String) = Nothing
+            If Not ScanCache.TryGetValue(Folder, Names) Then
+                Names = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+                For Each DepFile As String In Directory.GetFiles(Folder, "*.*", SearchOption.AllDirectories)
+                    If Not IsInstalledFileType(PathUtils.GetExtension(DepFile), Type) Then Continue For
+                    Dim NameText As String = NormalizeFileKeyword(PathUtils.GetFileNameWithoutExtension(DepFile))
+                    If NameText.Length >= 4 Then Names.Add(NameText)
+                Next
+                ScanCache(Folder) = Names
+            End If
+            Dim RawName As String = NormalizeFileKeyword(DepProject.RawName)
+            Dim Translated As String = NormalizeFileKeyword(DepProject.TranslatedName)
+            For Each NameText In Names
                 If RawName.Length >= 3 AndAlso NameText.Contains(RawName) Then Return True
                 If Translated.Length >= 2 AndAlso NameText.Contains(Translated) Then Return True
             Next
             Return False
         Catch ex As Exception
-            Logger.Warn(ex, "判断前置 Mod 是否已安装失败")
+            Logger.Warn(ex, "判断前置是否已安装失败")
             Return False
         End Try
     End Function

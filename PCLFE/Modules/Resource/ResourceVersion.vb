@@ -55,6 +55,13 @@ Public Class ResourceVersion
 
     Public Dependencies As New List(Of String)
 
+    Public ReadOnly Property RequiredDependencies As List(Of String)
+        Get
+            If RawDependencies IsNot Nothing AndAlso RawDependencies.Any() Then Return RawDependencies
+            Return Dependencies
+        End Get
+    End Property
+
     Public Shared Function FromPlatformJson(Data As JObject, ExpectedResourceType As ResourceTypes) As ResourceVersion
         Dim Result As New ResourceVersion
         With Result

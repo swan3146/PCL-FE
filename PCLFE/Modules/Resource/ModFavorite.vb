@@ -93,6 +93,19 @@ Public Module ModFavorite
         End Select
     End Function
 
+    Public Function IsDependencyCheckableType(TargetType As ResourceTypes) As Boolean
+        Return TargetType.HasFlagF(ResourceTypes.Mod) OrElse TargetType.HasFlagF(ResourceTypes.ResourcePack) OrElse
+               TargetType.HasFlagF(ResourceTypes.Shader) OrElse TargetType.HasFlagF(ResourceTypes.DataPack)
+    End Function
+
+    Public Function DependencyTargetType(TargetType As ResourceTypes) As ResourceTypes
+        If TargetType.HasFlagF(ResourceTypes.ResourcePack) Then Return ResourceTypes.ResourcePack
+        If TargetType.HasFlagF(ResourceTypes.Shader) Then Return ResourceTypes.Shader
+        If TargetType.HasFlagF(ResourceTypes.Mod) Then Return ResourceTypes.Mod
+        If TargetType.HasFlagF(ResourceTypes.DataPack) Then Return ResourceTypes.DataPack
+        Return TargetType
+    End Function
+
     Public Function GetTypeName(TargetType As ResourceTypes) As String
         Select Case TargetType
             Case ResourceTypes.Mod : Return "Mod"
@@ -374,21 +387,38 @@ Public Module ModFavorite
     End Function
 
     Private Function GetDependencyFiles(Project As ResourceProject, File As ResourceVersion,
-                                        TargetVersion As String, TargetLoaders As ModLoaders, TargetFolder As String) As List(Of Tuple(Of ResourceProject, ResourceVersion))
+                                        TargetVersion As String, TargetLoaders As ModLoaders,
+                                        RootIndie As String) As List(Of Tuple(Of ResourceProject, ResourceVersion))
         Dim Result As New List(Of Tuple(Of ResourceProject, ResourceVersion))
-        If File.Dependencies Is Nothing OrElse Not File.Dependencies.Any() Then Return Result
-        For Each DepId As String In File.Dependencies
-            Try
-                Dim DepProject = ResourceProject.FromProjectId(DepId, Project.Platform)
-                Dim DepFile = SelectBestFile(ResourceVersion.FromProjectId(DepId, Project.Platform), TargetVersion, TargetLoaders, ResourceTypes.Mod)
-                If DepFile Is Nothing Then Continue For
-                If FileUtils.Exists(TargetFolder & DepFile.FileName) Then Continue For
-                If Result.Any(Function(d) d.Item2.FileName = DepFile.FileName) Then Continue For
-                Result.Add(New Tuple(Of ResourceProject, ResourceVersion)(DepProject, DepFile))
-            Catch ex As Exception
-                Logger.Warn(ex, $"获取前置 {DepId} 的下载信息失败")
-            End Try
-        Next
+        If File.RequiredDependencies Is Nothing OrElse Not File.RequiredDependencies.Any() Then Return Result
+        Dim Pending As New Queue(Of Tuple(Of ResourceVersion, Integer))
+        Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(File, 0))
+        Dim Visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {Project.Id}
+        While Pending.Any()
+            Dim Current = Pending.Dequeue()
+            If Current.Item2 >= 6 OrElse Result.Count >= 32 Then Continue While
+            For Each DepId As String In Current.Item1.RequiredDependencies
+                If String.IsNullOrWhiteSpace(DepId) OrElse Not Visited.Add(DepId) Then Continue For
+                Try
+                    Dim DepProject = ResourceProject.FromProjectId(DepId, Project.Platform)
+                    Dim DepFile = SelectBestFile(ResourceVersion.FromProjectId(DepId, Project.Platform, LoadDependencies:=False),
+                                                 TargetVersion, TargetLoaders, DependencyTargetType(DepProject.Types))
+                    If DepFile Is Nothing Then Continue For
+                    Dim DepType As ResourceTypes = DependencyTargetType(DepFile.ResourceType)
+                    If Not IsDependencyCheckableType(DepType) Then Continue For
+                    Dim DepFolder As String = RootIndie & GetTargetFolder(DepType)
+                    If FileUtils.Exists(DepFolder & DepFile.FileName) Then
+                        Logger.Info($"前置已存在，跳过下载：{DepFile.FileName}")
+                        Continue For
+                    End If
+                    If Result.Any(Function(d) d.Item2.FileName = DepFile.FileName) Then Continue For
+                    Result.Add(New Tuple(Of ResourceProject, ResourceVersion)(DepProject, DepFile))
+                    Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(DepFile, Current.Item2 + 1))
+                Catch ex As Exception
+                    Logger.Warn(ex, $"获取前置 {DepId} 的下载信息失败")
+                End Try
+            Next
+        End While
         Return Result
     End Function
 
@@ -424,7 +454,7 @@ Public Module ModFavorite
                 For Each Item In Items
                     Try
                         Dim Project = Item.Project
-                        Dim Target = SelectBestFile(ResourceVersion.FromProjectId(Project.Id, Project.Platform), TargetVersion, TargetLoaders, TargetType)
+                        Dim Target = SelectBestFile(ResourceVersion.FromProjectId(Project.Id, Project.Platform, LoadDependencies:=False), TargetVersion, TargetLoaders, TargetType)
                         If Target Is Nothing Then
                             Failed.Add(Item.DisplayName & "（无适用版本）")
                             Continue For
@@ -437,11 +467,13 @@ Public Module ModFavorite
                         Logger.Info($"已选择文件：{Project.RawName} → {Target.FileName}（文件加载器：{Target.ModLoaders}，目标：{TargetVersion} / {TargetLoaders} / {TypeName}）")
                         Files.Add(Target.ToNetFile(TargetFolder & Target.FileName, ResourceVersion.DownloadReason.Standalone, TargetVersion, TargetLoaders))
                         Planned.Add(Target.FileName)
-                        If TargetType = ResourceTypes.Mod Then
-                            For Each Dep In GetDependencyFiles(Project, Target, TargetVersion, TargetLoaders, TargetFolder)
+                        If IsDependencyCheckableType(TargetType) Then
+                            For Each Dep In GetDependencyFiles(Project, Target, TargetVersion, TargetLoaders, Instance.PathIndie)
                                 If Not Planned.Add(Dep.Item2.FileName) Then Continue For
-                                Files.Add(Dep.Item2.ToNetFile(TargetFolder & Dep.Item2.FileName, ResourceVersion.DownloadReason.Dependency))
-                                Logger.Info($"一并下载前置：{Dep.Item1.RawName}（{Dep.Item2.FileName}）")
+                                Dim DepFolder As String = Instance.PathIndie & GetTargetFolder(DependencyTargetType(Dep.Item2.ResourceType))
+                                DirectoryUtils.Create(DepFolder)
+                                Files.Add(Dep.Item2.ToNetFile(DepFolder & Dep.Item2.FileName, ResourceVersion.DownloadReason.Dependency))
+                                Logger.Info($"一并下载前置：{Dep.Item1.RawName}（{Dep.Item2.FileName} → {DepFolder}）")
                             Next
                         End If
                     Catch ex As Exception

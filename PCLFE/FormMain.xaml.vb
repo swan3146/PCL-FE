@@ -12,6 +12,13 @@ Public Class FormMain
         Dim FeatureList As New List(Of KeyValuePair(Of Integer, String))
 
         If BuildType = BuildTypes.Release Then
+            If LastVersion < 443 Then
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 自动补全前置时 资源包类型的前置会被放进 mods 文件夹 现在按类型分别放入 mods resourcepacks shaderpacks datapacks"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(๑•̀ㅂ•́)و✧ 修复 前置的前置无法下载 现在会逐层解析多层依赖 一并下载 同一个前置只下载一次"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "( •̀ ω •́ )✧ 优化 前置扫描速度 同一文件夹只扫描一次并缓存 不再为每个前置重复全盘扫描"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(4, "(｡•̀ᴗ-)✧ 优化 前置解析不再为每个依赖额外请求它的依赖信息 网络请求量减少近一半 提示弹窗出现更快"))
+                FeatureList.Add(New KeyValuePair(Of Integer, String)(3, "(๑˃̵ᴗ˂̵)و 新增 下载资源包 光影包 数据包时也会检查并补全所需的其它资源包或 Mod"))
+            End If
             If LastVersion < 442 Then
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "(´･ω･`) 修复 下载模组时保存窗口有概率不弹出 点击无响应 也无法关闭"))
                 FeatureList.Add(New KeyValuePair(Of Integer, String)(5, "( •̀ ω •́ )✧ 修复 部分对话框从后台线程弹出导致启动器卡死 无法关闭"))
