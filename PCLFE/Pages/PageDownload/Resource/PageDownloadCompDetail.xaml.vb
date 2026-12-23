@@ -507,12 +507,11 @@ GroupDone:
                         Logger.Warn(ex, "获取资源前置列表失败")
                     End Try
                 End If
-                Dim DefaultRoot As String = RemoveResourceSubFolder(DefaultFolder)
                 Dim InstalledDeps As New List(Of String)
                 Dim DepFiles As New List(Of Tuple(Of ResourceProject, ResourceVersion))
                 Dim InstalledScanCache As New Dictionary(Of String, HashSet(Of String))(StringComparer.OrdinalIgnoreCase)
                 For Each Dep In DepCandidates
-                    Dim DepInstallFolder As String = GetDependencyFolder(DefaultFolder, DefaultRoot, DependencyTargetType(Dep.Item2.ResourceType))
+                    Dim DepInstallFolder As String = GetDependencyFolder(DefaultFolder, DependencyTargetType(Dep.Item2.ResourceType))
                     If IsDependencyInstalled(DepInstallFolder, Dep.Item2.ResourceType, Dep.Item1, InstalledScanCache) Then
                         InstalledDeps.Add(Dep.Item1.TranslatedName)
                     Else
@@ -554,7 +553,7 @@ GroupDone:
                     Dim DepFileNameSet As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                     For Each Dep In DepFiles
                         If Not DepFileNameSet.Add(Dep.Item2.FileName) Then Continue For
-                        Dim DepTargetFolder As String = GetDependencyFolder(DepFolder, DefaultRoot, DependencyTargetType(Dep.Item2.ResourceType))
+                        Dim DepTargetFolder As String = GetDependencyFolder(DepFolder, DependencyTargetType(Dep.Item2.ResourceType))
                         Dim DepTarget As String = DepTargetFolder & "\" & Dep.Item2.FileName
                         If FileUtils.Exists(DepTarget) Then
                             Logger.Info($"前置已存在，跳过下载：{Dep.Item2.FileName}")
@@ -607,13 +606,14 @@ GroupDone:
         End Select
     End Function
 
-    Private Shared Function GetDependencyFolder(SelectedFolder As String, DefaultRoot As String, Type As ResourceTypes) As String
-        If Type = ResourceTypes.Mod Then Return SelectedFolder
+    Private Shared Function GetDependencyFolder(SelectedFolder As String, Type As ResourceTypes) As String
+        If String.IsNullOrEmpty(SelectedFolder) Then Return SelectedFolder
         Dim SubFolder As String = ModFavorite.GetTargetFolder(Type)
-        If String.IsNullOrEmpty(SubFolder) Then Return SelectedFolder
-        Dim Root As String = RemoveResourceSubFolder(SelectedFolder)
-        If Root = SelectedFolder.TrimEnd("\"c, "/"c) AndAlso Not String.IsNullOrEmpty(DefaultRoot) Then Root = DefaultRoot
-        Return Root & "\" & SubFolder.TrimEnd("\"c)
+        Dim Clean As String = SelectedFolder.TrimEnd("\"c, "/"c)
+        If String.IsNullOrEmpty(SubFolder) Then Return Clean
+        Dim FolderName As String = SubFolder.TrimEnd("\"c)
+        If PathUtils.GetLastPart(Clean).ToLower = FolderName.ToLower Then Return Clean
+        Return RemoveResourceSubFolder(Clean) & "\" & FolderName
     End Function
 
     Private Shared Function NormalizeFileKeyword(Raw As String) As String
@@ -650,6 +650,7 @@ GroupDone:
         Dim Pending As New Queue(Of Tuple(Of ResourceVersion, Integer))
         Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(File, 0))
         Dim Visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {Project.Id}
+        Dim HadError As Boolean = False
         While Pending.Any()
             Dim Current = Pending.Dequeue()
             If Current.Item2 >= 6 OrElse Result.Count >= 32 Then Continue While
@@ -660,6 +661,8 @@ GroupDone:
                     DepProject = ResourceProject.FromProjectId(DepId, Project.Platform)
                 Catch ex As Exception
                     Logger.Warn($"获取前置项目 {DepId} 的信息失败：{ex.Message}")
+                    Visited.Remove(DepId)
+                    HadError = True
                     Continue For
                 End Try
                 Try
@@ -677,14 +680,18 @@ GroupDone:
                     Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(DepFile, Current.Item2 + 1))
                 Catch ex As Exception
                     Logger.Warn($"获取前置 {DepProject.TranslatedName} 的版本列表失败：{ex.Message}")
+                    Visited.Remove(DepId)
+                    HadError = True
                 End Try
             Next
         End While
 
-        SyncLock DependencyCache
-            If DependencyCache.Count > 200 Then DependencyCache.Clear()
-            DependencyCache(CacheKey) = Result.ToList
-        End SyncLock
+        If Not HadError Then
+            SyncLock DependencyCache
+                If DependencyCache.Count > 200 Then DependencyCache.Clear()
+                DependencyCache(CacheKey) = Result.ToList
+            End SyncLock
+        End If
         Return Result
     End Function
 
@@ -709,15 +716,16 @@ GroupDone:
                                            ScanCache As Dictionary(Of String, HashSet(Of String))) As Boolean
         Try
             If String.IsNullOrEmpty(Folder) OrElse Not Directory.Exists(Folder) Then Return False
+            Dim ScanKey As String = Folder.TrimEnd("\"c, "/"c).ToLower & "|" & CInt(Type)
             Dim Names As HashSet(Of String) = Nothing
-            If Not ScanCache.TryGetValue(Folder, Names) Then
+            If Not ScanCache.TryGetValue(ScanKey, Names) Then
                 Names = New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                 For Each DepFile As String In Directory.GetFiles(Folder, "*.*", SearchOption.AllDirectories)
                     If Not IsInstalledFileType(PathUtils.GetExtension(DepFile), Type) Then Continue For
                     Dim NameText As String = NormalizeFileKeyword(PathUtils.GetFileNameWithoutExtension(DepFile))
                     If NameText.Length >= 4 Then Names.Add(NameText)
                 Next
-                ScanCache(Folder) = Names
+                ScanCache(ScanKey) = Names
             End If
             Dim RawName As String = NormalizeFileKeyword(DepProject.RawName)
             Dim Translated As String = NormalizeFileKeyword(DepProject.TranslatedName)

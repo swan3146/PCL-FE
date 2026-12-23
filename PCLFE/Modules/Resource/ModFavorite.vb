@@ -407,13 +407,13 @@ Public Module ModFavorite
                     Dim DepType As ResourceTypes = DependencyTargetType(DepFile.ResourceType)
                     If Not IsDependencyCheckableType(DepType) Then Continue For
                     Dim DepFolder As String = RootIndie & GetTargetFolder(DepType)
+                    Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(DepFile, Current.Item2 + 1))
                     If FileUtils.Exists(DepFolder & DepFile.FileName) Then
                         Logger.Info($"前置已存在，跳过下载：{DepFile.FileName}")
                         Continue For
                     End If
                     If Result.Any(Function(d) d.Item2.FileName = DepFile.FileName) Then Continue For
                     Result.Add(New Tuple(Of ResourceProject, ResourceVersion)(DepProject, DepFile))
-                    Pending.Enqueue(New Tuple(Of ResourceVersion, Integer)(DepFile, Current.Item2 + 1))
                 Catch ex As Exception
                     Logger.Warn(ex, $"获取前置 {DepId} 的下载信息失败")
                 End Try
